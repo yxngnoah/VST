@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <string_view>
 #include <vector>
 
 static void check(bool ok, const char* label) {
@@ -262,9 +263,82 @@ static void checkMidiExpression() {
     sample(e, 30000);
     check(sample(e, 500) == 0, "channel one remained stuck");
 }
-int main() {
+static void checkIdleBend(int rate, int nextChannel, int previousBend, int newBend) {
+    kerbline::Engine moved, reference;
+    const kerbline::Controls controls{0, 1, 75, 0, .75f, 0, 0};
+    for (auto* e : {&moved, &reference}) {
+        e->prepare(rate);
+        e->setControls(controls);
+    }
+    for (auto* e : {&moved, &reference}) {
+        e->pitchWheel(1, e == &moved ? previousBend : newBend);
+        e->noteOn(1, 80, 1);
+        sample(*e, rate / 4);
+        e->noteOff(1, 80);
+        sample(*e, rate);
+        e->pitchWheel(nextChannel, newBend);
+        e->noteOn(nextChannel, 84, 1);
+    }
+    float worst = 0;
+    for (int i = 0; i < rate / 200; ++i)
+        worst = std::max(worst, std::abs(moved.next() - reference.next()));
+    if (worst >= 1e-7f) std::cerr << "Start bend peak difference at " << rate << ": " << worst << '\n';
+    check(worst < 1e-7f, "a fresh note inherits stale pitch bend");
+}
+
+static void checkAttackReturnsToDefault(int rate) {
+    kerbline::Engine moved, reference;
+    kerbline::Controls patch{.86f, .58f, 80, 12, .75f, .13f, .70f, .89f, 92, .70f};
+    for (auto* e : {&moved, &reference}) {
+        e->prepare(rate);
+        e->setControls(patch);
+    }
+    patch.rise = 9.f;
+    moved.setControls(patch);
+    sample(moved, rate);
+    patch.rise = 4.f;
+    moved.setControls(patch);
+    sample(moved, rate);
+    moved.noteOn(1, 45, 1);
+    reference.noteOn(1, 45, 1);
+    int mismatches = 0;
+    for (int i = 0; i < rate / 20; ++i)
+        if (moved.next() != reference.next()) ++mismatches;
+    if (mismatches) std::cerr << "Default Attack differs on " << mismatches << " samples at " << rate << '\n';
+    check(mismatches == 0, "settled default Attack differs from an untouched default");
+}
+
+static void checkAllNotesOffWithPedal() {
+    kerbline::Engine e;
+    e.prepare(48000);
+    e.setControls({0, 1, 75, 0, .75f, 0, 0});
+    e.noteOn(2, 57, 1);
+    e.noteOn(1, 45, 1);
+    e.sustain(1, true);
+    sample(e, 8000);
+    e.allNotesOff(1);
+    sample(e, 8000);
+    check(std::abs(rises(e, 24000) - 55) <= 1, "All Notes Off ignored the held pedal");
+    e.sustain(1, false);
+    sample(e, 8000);
+    check(std::abs(rises(e, 24000) - 110) <= 1, "pedal up did not return to channel two");
+    e.allNotesOff(2);
+    sample(e, 48000);
+    check(sample(e, 200) == 0, "notes stuck after pedal and keys were released");
+}
+
+
+int main(int argc, char** argv) {
+    if (argc == 2) {
+        const std::string_view mode = argv[1];
+        if (mode == "pedal") { checkAllNotesOffWithPedal(); return 0; }
+        if (mode == "bend") { checkIdleBend(48000, 1, 16383, 8192); return 0; }
+        if (mode == "attack") { checkAttackReturnsToDefault(48000); return 0; }
+        return 2;
+    }
     checkNewVoices();
     checkMidiExpression();
+    checkAllNotesOffWithPedal();
     checkPluckAndSweep();
     checkMotion();
     const auto dark = spectrum(0);
@@ -272,6 +346,9 @@ int main() {
     check(std::abs(dark.first - bright.first) < .001 * dark.first, "Bite changes sub fundamental");
     check(bright.second > dark.second + 100, "Bite does not add its third harmonic");
     for (auto rate : {44100, 48000, 96000}) {
+        checkIdleBend(rate, 1, 16383, 8192);
+        checkIdleBend(rate, 2, 0, 16383);
+        checkAttackReturnsToDefault(rate);
         checkContinuity(rate);
         kerbline::Engine e;
         e.prepare(rate);

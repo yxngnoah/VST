@@ -49,6 +49,9 @@ public:
         desiredVelocity = .25 + .75 * held[count - 1].velocity;
         if (!legato) {
             pitch = target; accent = 1; pluckTarget = 1;
+            // A fresh note starts at this channel's current wheel value.
+            // While legato, keep smoothing bend across retargets.
+            bent = bend[static_cast<std::size_t>(channel - 1)];
             if (envelope < 1e-5) { phase = 0; pulsePhase = 0; color.reset(); }
         }
     }
@@ -71,7 +74,17 @@ public:
         bend[static_cast<std::size_t>(channel - 1)] =
             2. * static_cast<double>(std::clamp(value, 0, 16383) - 8192) / 8192.;
     }
-    void allNotesOff(int channel) noexcept { discard(channel, false); }
+    void allNotesOff(int channel) noexcept {
+        if (channel < 1 || channel > 16) return;
+        if (!pedal[static_cast<std::size_t>(channel - 1)]) {
+            discard(channel, false);
+            return;
+        }
+        // CC123 acts like releasing the keys, not lifting the damper.
+        // Keep sounding notes held until this channel receives pedal-up.
+        for (std::size_t i = 0; i < count; ++i)
+            if (held[i].channel == channel) held[i].pressed = false;
+    }
     void allSoundOff(int channel) noexcept {
         if (channel < 1 || channel > 16) return;
         pedal[static_cast<std::size_t>(channel - 1)] = false;
@@ -94,7 +107,11 @@ public:
         approach(current.edge, settings.edge);
         approach(current.width, settings.width);
         approach(current.grit, settings.grit);
+        const auto previousRise = current.rise;
         approach(current.rise, settings.rise);
+        // Single-precision smoothing can stall just short of the target.
+        // Finish only when the next step can no longer change the float.
+        if (current.rise == previousRise) current.rise = settings.rise;
         double modelMix = 0;
         for (std::size_t i = 0; i < weights.size(); ++i) {
             const auto goal = (settings.model == static_cast<int>(i + 1)) ? 1. : 0.;
