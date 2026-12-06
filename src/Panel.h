@@ -8,7 +8,7 @@ struct KnobSpec {
     const char* label;
     const char* help;
 };
-inline constexpr std::array<KnobSpec, 15> knobs {{
+inline constexpr std::array<KnobSpec, 16> knobs {{
     {"bite", "Bite", "Brightness and edge of the upper voice."},
     {"body", "Body", "Amount of the octave harmonic. Turn it off for a pure sub."},
     {"sub", "Sub", "Blend toward the centered fundamental."},
@@ -23,7 +23,8 @@ inline constexpr std::array<KnobSpec, 15> knobs {{
     {"width", "Width", "Spreads the alternate upper voice across stereo. Sub stays centered."},
     {"grit", "Grit", "Adds upper harmonics to the alternate voice without boosting the sub."},
     {"rise", "Attack (ms)", "Softens the first edge of each note."},
-    {"talk", "Talk", "Vowel and Ripper only: starts tight and opens on held notes. Zero leaves the old tone alone."}
+    {"talk", "Talk", "Vowel and Ripper only: starts tight and opens on held notes. Zero leaves the old tone alone."},
+    {"drive", "Drive", "Saturates the upper voice while leaving the sub clean."}
 }};
 struct Patch {
     const char* name;
@@ -32,7 +33,7 @@ struct Patch {
     int model = 0, rate = 1;
 };
 // Values follow knob order above, not host parameter order.
-inline constexpr std::array<Patch, 12> factory {{
+inline constexpr std::array<Patch, 20> factory {{
     {"Garage Pluck", "Bright snap, quick decay, steady low end.",
         {.86f,.70f,.58f,.75f,.89f,92.f,80.f,12.f,.13f,.70f,.45f,0,0,4.f},0,1},
     {"Clean Sub", "A centered sine for holding the bottom under a kick.",
@@ -56,7 +57,24 @@ inline constexpr std::array<Patch, 12> factory {{
     {"Gutter Bark", "Short hits bark; let one ring to open the vowel.",
         {.92f,1,.61f,.73f,.22f,112.f,75.f,18.f,.03f,.35f,.51f,.24f,.41f,4.f,.94f},2,2},
     {"Callbox Ripper", "Bright held answers under fast drums, with a narrow start.",
-        {.94f,1,.60f,.70f,.07f,170.f,140.f,48.f,.10f,.55f,.53f,.44f,.62f,8.f,.82f},3,1}
+        {.94f,1,.60f,.70f,.07f,170.f,140.f,48.f,.10f,.55f,.53f,.44f,.62f,8.f,.82f},3,1},
+
+    {"Basement Sub", "Rounded garage low end that leaves room for a heavy kick.",
+        {.18f,.29f,.90f,.69f,.13f,138.f,66.f,34.f,0,0,.28f,0,.08f,6.f,0,.09f},0,1},
+    {"Skip Pluck", "Short, hard garage notes that step around the drums.",
+        {.97f,.79f,.51f,.73f,.97f,49.f,45.f,7.f,.04f,.25f,.47f,0,.13f,3.f,0,.31f},0,2},
+    {"Tunnel Reese", "Low, narrow and nearly still. Try a sparse long-note groove.",
+        {.49f,.75f,.72f,.75f,.03f,290.f,165.f,89.f,.08f,.38f,.23f,.19f,.19f,18.f,0,.17f},1,0},
+    {"Zircon Reese", "Wide bright overtones and faster movement for a short answer.",
+        {.91f,.92f,.53f,.69f,.18f,103.f,62.f,21.f,.43f,.71f,.85f,.96f,.47f,5.f,0,.58f},1,3},
+    {"Taxi Mouth", "Fast, pinched vowel hits that open if you hold them.",
+        {.81f,.85f,.62f,.69f,.47f,88.f,51.f,7.f,.10f,.37f,.30f,.11f,.31f,4.f,.89f,.24f},2,2},
+    {"Pressure Siren", "A rising, wider vowel for a long response in a drop.",
+        {.96f,.77f,.58f,.65f,.02f,345.f,201.f,50.f,.37f,.72f,.78f,.73f,.37f,24.f,1.f,.49f},2,0},
+    {"Tar Ripper", "Hard, close-up odd harmonics for clipped rhythmic stabs.",
+        {1,.97f,.52f,.64f,.52f,58.f,48.f,4.f,.08f,.27f,.92f,.10f,.73f,3.f,.47f,.82f},3,2},
+    {"Relay Ripper", "A wide triplet pulse over a steady low end.",
+        {.81f,.93f,.69f,.67f,.06f,258.f,169.f,55.f,.91f,.74f,.54f,.69f,.42f,11.f,.73f,.39f},3,3}
 }};
 inline void loadPatch(juce::AudioProcessorValueTreeState& params, std::size_t index) {
     if (index >= factory.size()) return;
@@ -143,16 +161,102 @@ public:
     }
 };
 
+class ToneMap final : public juce::Component {
+public:
+    explicit ToneMap(juce::AudioProcessorValueTreeState& state)
+        : edge(*state.getParameter("edge"), [this](float v) { point.x = v; repaint(); }),
+          talk(*state.getParameter("talk"), [this](float v) { point.y = v; repaint(); }),
+          model(*state.getParameter("model"), [this](float v) { voice = juce::roundToInt(v); repaint(); }) {
+        setName("Tone map: Edge and Talk");
+        setWantsKeyboardFocus(false);
+        setMouseClickGrabsKeyboardFocus(false);
+        setMouseCursor(juce::MouseCursor::CrosshairCursor);
+        edge.sendInitialUpdate();
+        talk.sendInitialUpdate();
+        model.sendInitialUpdate();
+    }
+    ~ToneMap() override { finish(); }
+    juce::Point<float> getPositionInAxes() const noexcept { return point; }
+
+    void paint(juce::Graphics& g) override {
+        using namespace panelStyle;
+        const auto bounds = getLocalBounds();
+        g.fillAll(well);
+        g.setColour(line);
+        g.drawRect(bounds);
+        const auto area = plot();
+        if (area.isEmpty()) return;
+        g.setFont(juce::Font(juce::FontOptions(11.f, juce::Font::bold)));
+        g.setColour(text);
+        g.drawText("TONE MAP", bounds.reduced(11, 0).withHeight(21), juce::Justification::centredLeft);
+        g.setColour(light);
+        for (int tick = 0; tick <= 4; ++tick) {
+            g.drawVerticalLine(juce::roundToInt(area.getX() + area.getWidth() * tick / 4.f), area.getY(), area.getBottom());
+            g.drawHorizontalLine(juce::roundToInt(area.getY() + area.getHeight() * tick / 4.f), area.getX(), area.getRight());
+        }
+        const auto marker = juce::Point<float>(area.getX() + point.x * area.getWidth(),
+                                               area.getBottom() - point.y * area.getHeight());
+        const auto xColour = voice == 0 ? muted : accent, yColour = voice < 2 ? muted : accent;
+        g.setColour(xColour.withAlpha(.45f));
+        g.drawVerticalLine(juce::roundToInt(marker.x), area.getY(), area.getBottom());
+        g.setColour(yColour.withAlpha(.45f));
+        g.drawHorizontalLine(juce::roundToInt(marker.y), area.getX(), area.getRight());
+        auto dot = juce::Rectangle<float>(10.f, 10.f).withCentre(marker);
+        g.setColour(well);
+        g.fillEllipse(dot.expanded(1.f));
+        g.setColour(xColour);
+        g.fillEllipse(dot);
+        g.setColour(well);
+        g.fillEllipse(dot.reduced(3.f));
+        g.setFont(juce::Font(juce::FontOptions(9.5f)));
+        g.setColour(yColour);
+        g.drawText("Talk", juce::Rectangle<int>(11, juce::roundToInt(area.getY()) - 12, 30, 12), juce::Justification::centredLeft);
+        g.setColour(xColour);
+        g.drawText("Edge", bounds.reduced(11, 0).removeFromBottom(15), juce::Justification::centredRight);
+        g.setColour(muted);
+        const char* hint = voice == 0 ? "Classic: inactive" : voice == 1 ? "Reese: Edge only" : "Drag to shape";
+        g.drawText(hint, bounds.reduced(11, 0).removeFromBottom(15), juce::Justification::centredLeft);
+    }
+    void mouseDown(const juce::MouseEvent& e) override {
+        if (e.mods.isPopupMenu() || dragging || !plot().contains(e.position)) return;
+        dragging = true;
+        edge.beginGesture();
+        talk.beginGesture();
+        apply(e.position);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override { if (dragging) apply(e.position); }
+    void mouseUp(const juce::MouseEvent&) override { finish(); }
+private:
+    juce::Rectangle<float> plot() const {
+        return getLocalBounds().toFloat().reduced(12.f, 0.f).withTrimmedTop(36.f).withTrimmedBottom(20.f);
+    }
+    void apply(juce::Point<float> p) {
+        const auto area = plot();
+        if (area.isEmpty()) return;
+        edge.setValueAsPartOfGesture(juce::jlimit(0.f, 1.f, (p.x - area.getX()) / area.getWidth()));
+        talk.setValueAsPartOfGesture(juce::jlimit(0.f, 1.f, (area.getBottom() - p.y) / area.getHeight()));
+    }
+    void finish() {
+        if (!dragging) return;
+        dragging = false;
+        edge.endGesture();
+        talk.endGesture();
+    }
+    juce::Point<float> point;
+    int voice = 0;
+    bool dragging = false;
+    juce::ParameterAttachment edge, talk, model;
+};
 class Panel final : public juce::AudioProcessorEditor, private juce::Timer {
 public:
     Panel(juce::AudioProcessor& processor, juce::AudioProcessorValueTreeState& params,
           const std::atomic<float>& phaseIn)
-        : AudioProcessorEditor(processor), state(params), phase(phaseIn) {
+        : AudioProcessorEditor(processor), state(params), phase(phaseIn), toneMap(params) {
         setLookAndFeel(&consoleLook);
         setWantsKeyboardFocus(false);
         setResizable(true, true);
         setResizeLimits(775, 494, 1250, 800);
-        for (auto* button : {&saveButton, &openButton}) {
+        for (auto* button : {&saveButton, &openButton, &previous, &next}) {
             button->setWantsKeyboardFocus(false);
             button->setMouseClickGrabsKeyboardFocus(false);
             button->setColour(juce::TextButton::buttonColourId, panelStyle::metal);
@@ -161,38 +265,43 @@ public:
         }
         saveButton.setTooltip("Save a local Kerbline patch.");
         openButton.setTooltip("Open a local Kerbline patch.");
+        previous.setTitle("Previous factory preset");
+        next.setTitle("Next factory preset");
+        previous.setTooltip("Load the previous preset in this category.");
+        next.setTooltip("Load the next preset in this category.");
         saveButton.onClick = [this] { choosePresetFile(true); };
         openButton.onClick = [this] { choosePresetFile(false); };
+        previous.onClick = [this] { stepPatch(-1); };
+        next.onClick = [this] { stepPatch(1); };
         styleCombo(patchMenu);
+        styleCombo(categoryMenu);
         styleCombo(voiceMenu);
         styleCombo(rateMenu);
-        for (std::size_t i = 0; i < factory.size(); ++i)
-            patchMenu.addItem(factory[i].name, static_cast<int>(i + 1));
-        patchMenu.setTextWhenNothingSelected("Factory presets");
+        categoryMenu.setTitle("Preset category");
+        categoryMenu.addItemList({"All styles", "Sub & Garage", "Reese", "Vowel", "Ripper"}, 1);
+        categoryMenu.setSelectedId(1, juce::dontSendNotification);
+        categoryMenu.onChange = [this] { refreshPresets(); };
+        patchMenu.setTitle("Factory presets");
+        patchMenu.setTextWhenNothingSelected("Choose a preset");
         patchMenu.onChange = [this] {
             if (const auto id = patchMenu.getSelectedId(); id > 0) {
                 choosePatch(static_cast<std::size_t>(id - 1));
                 patchMenu.setSelectedId(0, juce::dontSendNotification);
             }
         };
+        patchCount.setJustificationType(juce::Justification::centredLeft);
+        patchCount.setColour(juce::Label::textColourId, panelStyle::muted);
+        patchCount.setInterceptsMouseClicks(false, false);
+        patchCount.setWantsKeyboardFocus(false);
+        addAndMakeVisible(patchCount);
+        refreshPresets();
         voiceMenu.addItemList({"Classic", "Reese", "Vowel", "Ripper"}, 1);
         rateMenu.addItemList({"1/4 note", "1/8 note", "1/16 note", "1/8 triplet"}, 1);
         voiceMenu.setTitle("Bass voice");
         rateMenu.setTitle("Motion rate");
-        patchMenu.setTitle("Factory presets");
         voiceBinding = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(state, "model", voiceMenu);
         rateBinding = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(state, "rate", rateMenu);
-        for (std::size_t i = 0; i < keys.size(); ++i) {
-            auto& key = keys[i];
-            key.setButtonText(factory[i].name);
-            key.setTooltip(factory[i].hint);
-            key.setWantsKeyboardFocus(false);
-            key.setMouseClickGrabsKeyboardFocus(false);
-            key.setColour(juce::TextButton::buttonColourId, panelStyle::metal);
-            key.setColour(juce::TextButton::textColourOffId, panelStyle::text);
-            key.onClick = [this, i] { choosePatch(i); };
-            addAndMakeVisible(key);
-        }
+        addAndMakeVisible(toneMap);
         for (std::size_t i = 0; i < dials.size(); ++i) {
             auto& dial = dials[i];
             dial.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -230,13 +339,19 @@ public:
         saveButton.setBounds(utility.removeFromRight(58));
         utility.removeFromRight(5);
         openButton.setBounds(utility.removeFromRight(58));
-        utility.removeFromRight(8);
-        patchMenu.setBounds(utility.removeFromRight(juce::jmin(215, utility.getWidth())));
         layout.removeFromTop(6);
         presetStrip = layout.removeFromTop(36);
-        auto keysArea = presetStrip.reduced(10, 5);
-        keysArea.removeFromLeft(78);
-        for (auto& key : keys) key.setBounds(keysArea.removeFromLeft(109).withTrimmedRight(5));
+        auto strip = presetStrip.reduced(10, 5);
+        strip.removeFromLeft(73);
+        categoryMenu.setBounds(strip.removeFromLeft(132));
+        strip.removeFromLeft(6);
+        patchMenu.setBounds(strip.removeFromLeft(juce::jmin(250, (getWidth() - 360) / 2)));
+        strip.removeFromLeft(6);
+        previous.setBounds(strip.removeFromLeft(28));
+        strip.removeFromLeft(3);
+        next.setBounds(strip.removeFromLeft(28));
+        strip.removeFromLeft(10);
+        patchCount.setBounds(strip.removeFromLeft(92));
         layout.removeFromTop(8);
         status = layout.removeFromBottom(22).reduced(7, 0);
         layout.removeFromBottom(4);
@@ -246,7 +361,10 @@ public:
         auto tone = tonePanel.reduced(10);
         auto toneBar = tone.removeFromTop(25);
         voiceMenu.setBounds(toneBar.removeFromRight(124));
-        placeDials(tone, std::array<std::size_t, 8>{0, 1, 2, 10, 14, 11, 12, 3});
+        tone.removeFromTop(4);
+        toneMap.setBounds(tone.removeFromLeft(juce::roundToInt(tone.getWidth() * .245f)));
+        tone.removeFromLeft(8);
+        placeDials(tone, std::array<std::size_t, 9>{0, 1, 2, 10, 14, 11, 12, 15, 3});
 
         motionPanel = layout.removeFromRight(juce::roundToInt(layout.getWidth() * .37f));
         layout.removeFromRight(8);
@@ -272,7 +390,7 @@ public:
         fillSection(g, presetStrip, metal);
         g.setFont(juce::Font(juce::FontOptions(11.f, juce::Font::bold)));
         g.setColour(accent);
-        g.drawText("QUICK LOAD", presetStrip.reduced(10, 0).removeFromLeft(78), juce::Justification::centredLeft);
+        g.drawText("FACTORY", presetStrip.reduced(10, 0).removeFromLeft(73), juce::Justification::centredLeft);
 
         paintSection(g, tonePanel, "01", "Voice");
         paintSection(g, shapePanel, "02", "Envelope");
@@ -283,8 +401,37 @@ public:
         drawMotion(g);
     }
 private:
+    void refreshPresets() {
+        patchMenu.clear(juce::dontSendNotification);
+        const auto category = categoryMenu.getSelectedId();
+        int count = 0;
+        for (std::size_t i = 0; i < factory.size(); ++i)
+            if (category <= 1 || factory[i].model == category - 2) {
+                patchMenu.addItem(factory[i].name, static_cast<int>(i + 1));
+                ++count;
+            }
+        patchCount.setText(juce::String(count) + " presets", juce::dontSendNotification);
+        previous.setEnabled(count > 0);
+        next.setEnabled(count > 0);
+    }
+    void stepPatch(int direction) {
+        const auto count = patchMenu.getNumItems();
+        if (count <= 0) return;
+        int offset = -1;
+        for (int i = 0; i < count; ++i)
+            if (patchMenu.getItemId(i) == lastFactoryId) {
+                offset = i;
+                break;
+            }
+        if (offset < 0) offset = direction > 0 ? -1 : 0;
+        const auto id = patchMenu.getItemId((offset + direction + count) % count);
+        if (id > 0) choosePatch(static_cast<std::size_t>(id - 1));
+    }
     void choosePatch(std::size_t i) {
+        if (i >= factory.size()) return;
         loadPatch(state, i);
+        lastFactoryId = static_cast<int>(i + 1);
+        patchMenu.setTextWhenNothingSelected(factory[i].name);
         hint = juce::String(factory[i].name) + "  /  " + factory[i].hint;
         repaint();
     }
@@ -325,6 +472,8 @@ private:
                     auto xml = juce::AudioProcessor::getXmlFromBinary(payload.getData(), static_cast<int>(payload.getSize()));
                     if (xml && xml->hasTagName(safe->state.state.getType())) {
                         safe->getAudioProcessor()->setStateInformation(payload.getData(), static_cast<int>(payload.getSize()));
+                        safe->lastFactoryId = 0;
+                        safe->patchMenu.setTextWhenNothingSelected("Choose a preset");
                         safe->hint = "Preset loaded: " + file.getFileNameWithoutExtension();
                     } else safe->hint = "This file is not a valid Kerbline preset.";
                 }
@@ -459,9 +608,11 @@ private:
     ConsoleLook consoleLook;
     juce::Rectangle<int> header, presetStrip, tonePanel, shapePanel, motionPanel, chart, status;
     juce::String hint = "Pick a preset to start, then shape it with Voice, Envelope and Motion.";
-    std::array<juce::TextButton, 3> keys;
-    juce::ComboBox patchMenu, voiceMenu, rateMenu;
-    juce::TextButton saveButton{"Save"}, openButton{"Open"};
+    int lastFactoryId = 0;
+    ToneMap toneMap;
+    juce::ComboBox patchMenu, categoryMenu, voiceMenu, rateMenu;
+    juce::Label patchCount;
+    juce::TextButton saveButton{"Save"}, openButton{"Open"}, previous{"<"}, next{">"};
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> voiceBinding, rateBinding;
     std::array<juce::Slider, knobs.size()> dials;

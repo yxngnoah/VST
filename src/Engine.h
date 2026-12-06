@@ -11,7 +11,7 @@ struct Controls {
     float body = 1.f, pluck = 0.f, decay = 150.f, sweep = 0.f;
     float edge = .45f, width = 0.f, grit = 0.f, rise = 4.f;
     int model = 0, rate = 1;
-    float talk = 0.f;
+    float talk = 0.f, drive = 0.f;
 };
 
 class Engine {
@@ -118,6 +118,9 @@ public:
         const auto previousTalk = current.talk;
         approach(current.talk, settings.talk);
         if (current.talk == previousTalk) current.talk = settings.talk;
+        const auto previousDrive = current.drive;
+        approach(current.drive, settings.drive);
+        if (current.drive == previousDrive) current.drive = settings.drive;
         double modelMix = 0;
         for (std::size_t i = 0; i < weights.size(); ++i) {
             const auto goal = (settings.model == static_cast<int>(i + 1)) ? 1. : 0.;
@@ -180,13 +183,21 @@ public:
         // Fundamental stays centered and is not sent through brightness shaping.
         const auto c = static_cast<double>(current.sub);
         const auto signal = (.48 - .22 * c) * body + .56 * c * std::sin(rad);
+        // Parallel, band-limited saturation; no fundamental or DC in this path.
+        const auto drive = static_cast<double>(current.drive);
+        const auto driven = drive == 0. ? 0.
+            : driveLayer(rad, hz, current.drive, current.edge) * pulseGain * (.46 + .54 * bite);
+        const auto fundamental = std::sin(rad);
+        const auto foundation = (.48 - .22 * c) * .35 * fundamental + .56 * c * fundamental;
+        // Make space for added harmonics without compressing the sub.
+        const auto upperHeadroom = 1. - .47 * drive * drive;
         if (modelMix == 0.) {
-            lastRight = static_cast<float>(signal * envelope * velocity * current.level * (1. - .83 * envelopeClosure));
+            lastRight = static_cast<float>((drive == 0. ? signal : foundation + (signal - foundation) * upperHeadroom + driven) * envelope * velocity * current.level * (1. - .83 * envelopeClosure));
             return lastRight;
         }
         // The alternate engines generate only upper partials. The same centered
         // fundamental stays outside the width, drive voicing, and Motion paths.
-        const auto foundation = (.48 - .22 * c) * .35 * std::sin(rad) + .56 * c * std::sin(rad);
+
         const auto morph = std::clamp(static_cast<double>(current.edge) + depth * .57 * (pulse - .5)
                                        + .26 * pluck * pluckShape, 0., 1.);
         const auto grit = static_cast<double>(current.grit);
@@ -204,8 +215,9 @@ public:
         if (weights[2] > 0) add(2, color.resonant(true, carrierPhase, hz, fs, talkMorph, grit, openness));
         color.advance(hz / fs, static_cast<double>(current.edge));
         const auto tone = (.55 + .45 * bite) * (.98 - .48 * c);
-        const auto mid = signal * (1. - modelMix) + foundation * modelMix + tone * upper.mid;
-        const auto side = tone * current.width * upper.side;
+        const auto dryMid = signal * (1. - modelMix) + foundation * modelMix + tone * upper.mid;
+        const auto mid = drive == 0. ? dryMid : foundation + (dryMid - foundation) * upperHeadroom + driven;
+        const auto side = tone * current.width * upper.side * upperHeadroom;
         const auto level = envelope * velocity * current.level * (1. - .83 * envelopeClosure);
         lastRight = static_cast<float>((mid - side) * level);
         return static_cast<float>((mid + side) * level);
@@ -251,6 +263,22 @@ private:
         if (count == 0) return;
         target = held[count - 1].note;
         desiredVelocity = .25 + .75 * held[count - 1].velocity;
+    }
+    double driveLayer(double rad, double hz, double amount, double edge) const noexcept {
+        // atan(k*sin(x)) has odd Fourier coefficients 2*q^n/n.
+        // Synthesize its distortion products directly, omitting the carrier
+        // and tapering each harmonic before Nyquist rather than hard-clipping.
+        const auto k = 1.5 + 18. * amount;
+        const auto q = k / (1. + std::sqrt(1. + k * k));
+        const auto q2 = q * q;
+        double power = q * q2, value = 0.;
+        for (int n = 3; n <= 25 && n * hz < .48 * fs; n += 2) {
+            const auto harmonic = 2. * power / n;
+            value += harmonic * (.85 * partial(rad, hz, n)
+                       + (.10 + .70 * edge) * partial(rad, hz, 2 * n));
+            power *= q2;
+        }
+        return .38 * amount * value;
     }
     double partial(double rad, double hz, int order) const noexcept {
         const auto gain = std::clamp((.48 - order * hz / fs) / .06, 0., 1.);

@@ -14,7 +14,7 @@ public:
         decay(state.getRawParameterValue("decay")), sweep(state.getRawParameterValue("sweep")), edge(state.getRawParameterValue("edge")),
         width(state.getRawParameterValue("width")), grit(state.getRawParameterValue("grit")),
         rise(state.getRawParameterValue("rise")), model(state.getRawParameterValue("model")),
-        rate(state.getRawParameterValue("rate")), talk(state.getRawParameterValue("talk")) {}
+        rate(state.getRawParameterValue("rate")), talk(state.getRawParameterValue("talk")), drive(state.getRawParameterValue("drive")) {}
     const juce::String getName() const override { return "Kerbline"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
@@ -44,7 +44,7 @@ public:
         engine.setTempo(tempo);
         engine.setControls({bite->load(), sub->load(), length->load(), slide->load(), level->load(), motion->load(),
                             body->load(), pluck->load(), decay->load(), sweep->load(), edge->load(), width->load(), grit->load(), rise->load(),
-                            static_cast<int>(model->load()), static_cast<int>(rate->load()), talk->load()});
+                            static_cast<int>(model->load()), static_cast<int>(rate->load()), talk->load(), drive->load()});
         int last = 0;
         const auto render = [&](int first, int end) {
             auto* const* dest = out.getArrayOfWritePointers();
@@ -123,12 +123,13 @@ private:
         result.add(std::make_unique<juce::AudioParameterChoice>(
             juce::ParameterID{"rate", 1}, "Motion Rate", juce::StringArray{"1/4", "1/8", "1/16", "1/8 triplet"}, 1));
         add("talk", "Talk", 0, 1, .01f, 0.f, "");
+        add("drive", "Drive", 0, 1, .01f, 0.f, "");
         return result;
     }
     kerbline::Engine engine;
     juce::AudioProcessorValueTreeState state;
     std::atomic<float> *bite, *sub, *length, *slide, *level, *motion, *body, *pluck, *decay, *sweep;
-    std::atomic<float> *edge, *width, *grit, *rise, *model, *rate, *talk;
+    std::atomic<float> *edge, *width, *grit, *rise, *model, *rate, *talk, *drive;
     std::atomic<float> phaseForUi{-1.f};
 };
 }

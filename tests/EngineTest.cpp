@@ -367,6 +367,49 @@ static void checkTalk(int rate, int voice) {
     check(sample(talk, 100) == 0, "Talk prevented note release");
 }
 
+static void checkDrive(int rate, int voice) {
+    kerbline::Engine clean, drive;
+    kerbline::Controls c{.94f, .60f, 115, 0, .73f, 0, 1, 0, 150, 0, .5f, .55f, .6f, 4.f, voice, 1};
+    for (auto* e : {&clean, &drive}) {
+        e->prepare(rate);
+        c.drive = e == &drive ? 1.f : 0.f;
+        e->setControls(c);
+        e->noteOn(1, 45, 1);
+        sample(*e, rate / 2);
+    }
+    double subSin = 0., subCos = 0., gritSin = 0., gritCos = 0., total = 0.;
+    const auto frames = rate / 5;
+    for (int i = 0; i < frames; ++i) {
+        const auto t = 6.283185307179586 * 110. * i / rate;
+        const double a = drive.next(), b = clean.next();
+        check(std::isfinite(a) && std::abs(a) <= 1 && std::abs(drive.right()) <= 1,
+              "Drive sample out of range");
+        const auto d = .5 * ((a - b) + (static_cast<double>(drive.right()) - clean.right()));
+        subSin += d * std::sin(t); subCos += d * std::cos(t);
+        gritSin += d * std::sin(3 * t); gritCos += d * std::cos(3 * t);
+        total += d * d;
+    }
+    check(std::hypot(gritSin, gritCos) * 2. / frames > .035, "Drive lacks distortion harmonics");
+    check(std::hypot(subSin, subCos) * 2. / frames < .0005, "Drive changes the sub fundamental");
+    check(std::sqrt(total / frames) > .035, "Drive does not change the upper tone");
+    for (int note : {21, 36, 57, 84, 110, 127}) {
+        c.bite = c.grit = c.drive = c.width = c.edge = c.talk = c.level = 1.f;
+        c.sub = note % 2 == 0 ? 1.f : 0.f;
+        drive.setControls(c);
+        drive.noteOn(1, note, 1);
+        for (int i = 0; i < rate / 12; ++i) {
+            const auto a = drive.next(), b = drive.right();
+            if (std::abs(a) > 1.f || std::abs(b) > 1.f)
+                std::cerr << "Drive peak " << a << "/" << b << " voice " << voice << " note " << note << " rate " << rate << std::endl;
+            check(std::isfinite(a) && std::isfinite(b) && std::abs(a) <= 1.f && std::abs(b) <= 1.f,
+                  "Drive stress samples out of range");
+        }
+        drive.noteOff(1, note);
+    }
+    drive.allSoundOff(1);
+    check(drive.next() == 0.f && drive.right() == 0.f, "Drive left an audible tail after panic");
+}
+
 int main(int argc, char** argv) {
     if (argc == 2) {
         const std::string_view mode = argv[1];
@@ -389,6 +432,7 @@ int main(int argc, char** argv) {
         checkIdleBend(rate, 2, 0, 16383);
         checkAttackReturnsToDefault(rate);
         for (int voice = 0; voice < 4; ++voice) checkTalk(rate, voice);
+        for (int voice = 0; voice < 4; ++voice) checkDrive(rate, voice);
         checkContinuity(rate);
         kerbline::Engine e;
         e.prepare(rate);
