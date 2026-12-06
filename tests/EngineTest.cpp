@@ -1,0 +1,64 @@
+#include "Engine.h"
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+
+static void check(bool ok, const char* label) {
+    if (!ok) { std::cerr << label << '\n'; std::exit(1); }
+}
+static double sample(kerbline::Engine& e, int n) {
+    double energy = 0;
+    for (int i = 0; i < n; ++i) {
+        const auto s = e.next();
+        check(std::isfinite(s) && std::abs(s) <= 1, "non-finite or clipped sample");
+        energy += s * s;
+    }
+    return energy / n;
+}
+static int rises(kerbline::Engine& e, int n) {
+    float prev = e.next();
+    int count = 0;
+    for (int i = 1; i < n; ++i) {
+        auto now = e.next();
+        if (prev < 0 && now >= 0) ++count;
+        prev = now;
+    }
+    return count;
+}
+int main() {
+    for (auto rate : {44100, 48000, 96000}) {
+        kerbline::Engine e;
+        e.prepare(rate);
+        e.setControls({0, 1, 180, 0, .8f});
+        check(sample(e, 64) == 0, "not silent at startup");
+        e.noteOn(1, 45, 1);
+        sample(e, rate / 8);
+        check(std::abs(rises(e, rate / 2) - 55) <= 1, "wrong A2 fundamental");
+        e.noteOn(2, 57, 1);
+        check(std::abs(rises(e, rate / 2) - 110) <= 1, "wrong A3 fundamental");
+        e.noteOff(1, 57); // wrong channel should not release it
+        check(std::abs(rises(e, rate / 2) - 110) <= 1, "wrong channel retriggers priority");
+        e.noteOff(2, 57);
+        check(std::abs(rises(e, rate / 2) - 55) <= 1, "no legato fallback to first note");
+        e.allNotesOff(1);
+        check(sample(e, 128) > 0, "release abruptly chopped");
+        sample(e, rate);
+        check(sample(e, 128) == 0, "all-notes-off stuck");
+        e.noteOn(1, 45, .2f);
+        sample(e, rate / 8);
+        const auto soft = sample(e, rate / 8);
+        e.reset();
+        e.noteOn(1, 45, 1.f);
+        sample(e, rate / 8);
+        check(sample(e, rate / 8) > 2 * soft, "no velocity contour");
+        e.setControls({1, 1, 440, 180, 1});
+        for (int i = 21; i < 128; ++i) {
+            e.noteOn(1, i, 1);
+            sample(e, 1024);
+            e.noteOff(1, i);
+        }
+        e.reset();
+        check(sample(e, 128) == 0, "reset stuck");
+    }
+    std::cout << "Engine OK: pitch, MIDI channels, fallback, release, velocity, finite output at 44.1/48/96 kHz\n";
+}
