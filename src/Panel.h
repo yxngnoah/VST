@@ -74,9 +74,9 @@ inline void loadPatch(juce::AudioProcessorValueTreeState& params, std::size_t in
 
 
 namespace panelStyle {
-inline const juce::Colour frame {0xff252627}, metal {0xff303132}, well {0xff1a1b1c},
-    line {0xff141516}, light {0xff454647}, text {0xffece9e2},
-    muted {0xffb4afa5}, accent {0xffffb366};
+inline const juce::Colour frame {0xff282333}, metal {0xff35303e}, well {0xff201b29},
+    line {0xff17131e}, light {0xff53505e}, text {0xfff6efdb},
+    muted {0xffc1b6c3}, accent {0xffeadc6b}, purple {0xff8556bc};
 }
 class ConsoleLook final : public juce::LookAndFeel_V4 {
 public:
@@ -150,8 +150,8 @@ public:
         for (auto* button : {&saveButton, &openButton}) {
             button->setWantsKeyboardFocus(false);
             button->setMouseClickGrabsKeyboardFocus(false);
-            button->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff303132));
-            button->setColour(juce::TextButton::textColourOffId, juce::Colour(0xffece9e2));
+            button->setColour(juce::TextButton::buttonColourId, panelStyle::metal);
+            button->setColour(juce::TextButton::textColourOffId, panelStyle::text);
             addAndMakeVisible(*button);
         }
         saveButton.setTooltip("Save a local Kerbline patch.");
@@ -183,8 +183,8 @@ public:
             key.setTooltip(factory[i].hint);
             key.setWantsKeyboardFocus(false);
             key.setMouseClickGrabsKeyboardFocus(false);
-            key.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff303132));
-            key.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffece9e2));
+            key.setColour(juce::TextButton::buttonColourId, panelStyle::metal);
+            key.setColour(juce::TextButton::textColourOffId, panelStyle::text);
             key.onClick = [this, i] { choosePatch(i); };
             addAndMakeVisible(key);
         }
@@ -198,17 +198,17 @@ public:
             dial.setMouseClickGrabsKeyboardFocus(false);
             dial.setColour(juce::Slider::rotarySliderFillColourId,
                 panelStyle::accent);
-            dial.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xff454647));
-            dial.setColour(juce::Slider::thumbColourId, juce::Colour(0xffece9e2));
-            dial.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffece9e2));
-            dial.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xff1a1b1c));
+            dial.setColour(juce::Slider::rotarySliderOutlineColourId, panelStyle::light);
+            dial.setColour(juce::Slider::thumbColourId, panelStyle::text);
+            dial.setColour(juce::Slider::textBoxTextColourId, panelStyle::text);
+            dial.setColour(juce::Slider::textBoxBackgroundColourId, panelStyle::well);
             dial.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
             addAndMakeVisible(dial);
             auto& label = labels[i];
             label.setText(knobs[i].label, juce::dontSendNotification);
             label.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
             label.setJustificationType(juce::Justification::centred);
-            label.setColour(juce::Label::textColourId, juce::Colour(0xffece9e2));
+            label.setColour(juce::Label::textColourId, panelStyle::text);
             label.setInterceptsMouseClicks(false, false);
             addAndMakeVisible(label);
             bindings[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(state, knobs[i].id, dial);
@@ -221,7 +221,7 @@ public:
     void resized() override {
         auto layout = getLocalBounds().reduced(14);
         header = layout.removeFromTop(56);
-        auto utility = header.withTrimmedLeft(220).reduced(12, 14);
+        auto utility = header.withTrimmedLeft(229).reduced(12, 14);
         saveButton.setBounds(utility.removeFromRight(58));
         utility.removeFromRight(5);
         openButton.setBounds(utility.removeFromRight(58));
@@ -263,17 +263,10 @@ public:
         g.setColour(line);
         g.drawRect(getLocalBounds());
         fillSection(g, header, well);
-        g.setColour(accent);
-        g.fillRect(header.getX() + 11, header.getY() + 12, 3, header.getHeight() - 24);
-        g.setColour(text);
-        g.setFont(juce::Font(juce::FontOptions(26.f, juce::Font::bold)));
-        g.drawText("Kerbline", header.getX() + 23, header.getY() + 3, 183, 33, juce::Justification::centredLeft);
-        g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
-        g.setColour(muted);
-        g.drawText("MONO BASS SYNTH", header.getX() + 24, header.getY() + 34, 170, 14, juce::Justification::centredLeft);
+        drawIdentity(g);
         fillSection(g, presetStrip, metal);
         g.setFont(juce::Font(juce::FontOptions(11.f, juce::Font::bold)));
-        g.setColour(text);
+        g.setColour(accent);
         g.drawText("QUICK LOAD", presetStrip.reduced(10, 0).removeFromLeft(78), juce::Justification::centredLeft);
 
         paintSection(g, tonePanel, "01", "Voice");
@@ -337,9 +330,9 @@ private:
     void styleCombo(juce::ComboBox& box) {
         box.setWantsKeyboardFocus(false);
         box.setMouseClickGrabsKeyboardFocus(false);
-        box.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff303132));
-        box.setColour(juce::ComboBox::textColourId, juce::Colour(0xffece9e2));
-        box.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff141516));
+        box.setColour(juce::ComboBox::backgroundColourId, panelStyle::metal);
+        box.setColour(juce::ComboBox::textColourId, panelStyle::text);
+        box.setColour(juce::ComboBox::outlineColourId, panelStyle::line);
         addAndMakeVisible(box);
     }
 
@@ -355,6 +348,45 @@ private:
             dials[indices[i]].setBounds(cell);
         }
     }
+
+    void drawIdentity(juce::Graphics& g) const {
+        using namespace panelStyle;
+        auto ticket = header.withWidth(227).reduced(7, 6);
+        // An inset record label, drawn with original shapes rather than image assets.
+        g.setColour(accent);
+        g.fillRect(ticket);
+        g.setColour(line);
+        g.drawRect(ticket);
+        g.setColour(purple);
+        g.fillRect(ticket.getX() + 1, ticket.getY() + 1, 49, ticket.getHeight() - 2);
+        auto disc = juce::Rectangle<float>(33.f, 33.f)
+            .withCentre({static_cast<float>(ticket.getX() + 25), static_cast<float>(ticket.getCentreY())});
+        g.setColour(well);
+        g.fillEllipse(disc);
+        g.setColour(text.withAlpha(.55f));
+        for (const float inset : {2.5f, 5.f})
+            g.drawEllipse(disc.reduced(inset), .75f);
+        g.setColour(accent);
+        g.fillEllipse(disc.reduced(10.f));
+        g.setColour(well);
+        g.fillEllipse(disc.reduced(15.f));
+        g.setColour(well);
+        g.setFont(juce::Font(juce::FontOptions(26.f, juce::Font::bold | juce::Font::italic)));
+        g.drawText("Kerbline", ticket.getX() + 56, ticket.getY(), 134, 28, juce::Justification::centredLeft);
+        g.setFont(juce::Font(juce::FontOptions(9.f, juce::Font::bold)));
+        g.drawText("MONO BASS SYNTH", ticket.getX() + 57, ticket.getY() + 27, 125, 10, juce::Justification::centredLeft);
+        for (int i = 0; i < 3; ++i) {
+            // Small diagonal print registration bars, kept inside the label block.
+            const auto x = static_cast<float>(ticket.getRight() - 26 + 5 * i);
+            const auto y = static_cast<float>(ticket.getY() + 9);
+            g.setColour(i == 1 ? purple : well);
+            g.drawLine(x, y + 12.f, x + 7.f, y, 2.5f);
+        }
+        g.setColour(well);
+        g.setFont(juce::Font(juce::FontOptions(7.5f, juce::Font::bold)));
+        g.drawText("KBL", ticket.getRight() - 28, ticket.getBottom() - 15, 22, 9, juce::Justification::centred);
+    }
+
     static void fillSection(juce::Graphics& g, juce::Rectangle<int> r, juce::Colour face) {
         g.setColour(face);
         g.fillRect(r);
@@ -366,9 +398,13 @@ private:
     static void paintSection(juce::Graphics& g, juce::Rectangle<int> r, const char* number, const char* title) {
         fillSection(g, r, panelStyle::metal);
         auto bar = r.reduced(10).removeFromTop(25);
-        g.setColour(panelStyle::accent);
-        g.setFont(juce::Font(juce::FontOptions(11.f, juce::Font::bold)));
-        g.drawText(number, bar.removeFromLeft(21), juce::Justification::centredLeft);
+        auto tab = bar.removeFromLeft(20).withSizeKeepingCentre(17, 15);
+        g.setColour(panelStyle::purple);
+        g.fillRect(tab);
+        g.setColour(panelStyle::text);
+        g.setFont(juce::Font(juce::FontOptions(10.f, juce::Font::bold)));
+        g.drawText(number, tab, juce::Justification::centred);
+        bar.removeFromLeft(5);
         g.setColour(panelStyle::text);
         g.setFont(juce::Font(juce::FontOptions(15.f, juce::Font::bold)));
         g.drawText(title, bar, juce::Justification::centredLeft);
@@ -397,7 +433,9 @@ private:
             const auto x = juce::roundToInt(area.getX() + area.getWidth() * i / 4.f);
             g.drawVerticalLine(x, area.getY(), area.getBottom());
         }
-        g.drawHorizontalLine(juce::roundToInt(area.getBottom()), area.getX(), area.getRight());
+        for (int i = 0; i <= 3; ++i)
+            g.drawHorizontalLine(juce::roundToInt(area.getY() + area.getHeight() * i / 3.f),
+                                 area.getX(), area.getRight());
         juce::Path wave;
         wave.startNewSubPath(area.getX(), y(0));
         for (int i = 1; i <= 80; ++i) {
