@@ -7,7 +7,7 @@ extern juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 static void check(bool ok, const char* label) {
     if (!ok) { std::cerr << label << '\n'; std::exit(1); }
 }
-int main() {
+int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
     std::unique_ptr<juce::AudioProcessor> p(createPluginFilter());
     juce::AudioBuffer<float> audio(2, 256);
@@ -24,7 +24,7 @@ int main() {
     check(audio.getMagnitude(64, 192) == 0, "MIDI all sound off did not stop");
     auto* param = p->getParameters()[0];
     param->setValueNotifyingHost(.87f);
-    check(p->getParameters().size() == 6, "missing Motion parameter");
+    check(p->getParameters().size() == 10, "missing Motion parameter");
     check(p->getParameters()[5]->getValue() == 0, "Motion default must be zero");
     p->getParameters()[5]->setValueNotifyingHost(.79f);
     juce::MemoryBlock saved;
@@ -43,5 +43,48 @@ int main() {
     juce::AudioProcessor::copyXmlToBinary(*oldState.createXml(), legacy);
     reloaded->setStateInformation(legacy.getData(), static_cast<int>(legacy.getSize()));
     check(reloaded->getParameters()[5]->getValue() == 0, "legacy state does not clear Motion");
+    // A v0.2 project has no Body/Pluck/Decay/Sweep fields. Simulate loading
+    // one into a previously edited v0.3 instance.
+    for (int i = 6; i < 10; ++i) reloaded->getParameters()[i]->setValueNotifyingHost(.75f);
+    for (const char* id : {"body", "pluck", "decay", "sweep"}) {
+        const auto node = oldState.getChildWithProperty("id", id);
+        check(node.isValid(), "missing preview parameter in state");
+        oldState.removeChild(node, nullptr);
+    }
+    juce::AudioProcessor::copyXmlToBinary(*oldState.createXml(), legacy);
+    reloaded->setStateInformation(legacy.getData(), static_cast<int>(legacy.getSize()));
+    for (int i = 6; i < 10; ++i) {
+        auto* value = reloaded->getParameters()[i];
+        check(std::abs(value->getValue() - value->getDefaultValue()) < .004f, "legacy sound control not neutral");
+    }
+    std::unique_ptr<juce::AudioProcessorEditor> ui(p->createEditorIfNeeded());
+    check(ui != nullptr && ui->isResizable(), "missing resizable custom editor");
+    check(!ui->getWantsKeyboardFocus(), "editor requests keyboard focus");
+    const auto press = [&](const char* name) {
+        for (auto* child : ui->getChildren())
+            if (auto* button = dynamic_cast<juce::TextButton*>(child); button && button->getButtonText() == name) {
+                check(!button->getWantsKeyboardFocus() && static_cast<bool>(button->onClick), "bad patch button");
+                button->onClick();
+                return;
+            }
+        check(false, "missing factory patch button");
+    };
+    press("Clean Sub");
+    check(p->getParameters()[0]->getValue() == 0 && p->getParameters()[6]->getValue() == 0, "Clean Sub did not load");
+    press("Rolling Bass");
+    check(p->getParameters()[5]->getValue() > .75 && p->getParameters()[9]->getValue() > .85, "Rolling Bass did not load");
+    press("Garage Pluck");
+    check(p->getParameters()[7]->getValue() > .75, "Garage Pluck did not load");
+    const auto firstPaint = ui->createComponentSnapshot(ui->getLocalBounds());
+    check(firstPaint.isValid() && firstPaint.getWidth() == ui->getWidth(), "editor snapshot failed");
+    if (argc == 2) {
+        auto target = juce::File(juce::String::fromUTF8(argv[1]));
+        juce::FileOutputStream png(target);
+        check(png.openedOk() && png.setPosition(0), "could not open preview PNG");
+        check(png.truncate().wasOk() && juce::PNGImageFormat().writeImageToStream(firstPaint, png), "could not write preview PNG");
+    }
+    ui->setSize(680, 444);
+    const auto minPaint = ui->createComponentSnapshot(ui->getLocalBounds());
+    check(minPaint.isValid() && minPaint.getWidth() == 680, "small editor did not paint");
     std::cout << "Plugin OK: sample-offset MIDI, clean stop, dual mono, state restore\n";
 }

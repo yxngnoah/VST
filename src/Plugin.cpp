@@ -1,5 +1,6 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Engine.h"
+#include "Panel.h"
 
 namespace {
 class Plugin final : public juce::AudioProcessor {
@@ -8,7 +9,9 @@ public:
         state(*this, nullptr, "KerblineParameters", makeLayout()),
         bite(state.getRawParameterValue("bite")), sub(state.getRawParameterValue("sub")),
         length(state.getRawParameterValue("length")), slide(state.getRawParameterValue("slide")),
-        level(state.getRawParameterValue("level")), motion(state.getRawParameterValue("motion")) {}
+        level(state.getRawParameterValue("level")), motion(state.getRawParameterValue("motion")),
+        body(state.getRawParameterValue("body")), pluck(state.getRawParameterValue("pluck")),
+        decay(state.getRawParameterValue("decay")), sweep(state.getRawParameterValue("sweep")) {}
     const juce::String getName() const override { return "Kerbline"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
@@ -20,7 +23,7 @@ public:
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
     bool hasEditor() const override { return true; }
-    juce::AudioProcessorEditor* createEditor() override { return new juce::GenericAudioProcessorEditor(*this); }
+    juce::AudioProcessorEditor* createEditor() override { return new kerbline::Panel(*this, state, phaseForUi); }
     void prepareToPlay(double rate, int) override { engine.prepare(rate); }
     void releaseResources() override { engine.reset(); }
     void reset() override { engine.reset(); }
@@ -36,7 +39,8 @@ public:
             if (auto pos = playhead->getPosition())
                 if (auto bpm = pos->getBpm()) tempo = *bpm;
         engine.setTempo(tempo);
-        engine.setControls({bite->load(), sub->load(), length->load(), slide->load(), level->load(), motion->load()});
+        engine.setControls({bite->load(), sub->load(), length->load(), slide->load(), level->load(), motion->load(),
+                            body->load(), pluck->load(), decay->load(), sweep->load()});
         int last = 0;
         const auto render = [&](int first, int end) {
             auto* const* dest = out.getArrayOfWritePointers();
@@ -62,6 +66,7 @@ public:
             else if (metadata.data[1] == 123) engine.allNotesOff(channel);
         }
         render(last, out.getNumSamples());
+        phaseForUi.store(engine.visualPhase(), std::memory_order_relaxed);
         midi.clear();
     }
     void getStateInformation(juce::MemoryBlock& out) override {
@@ -71,12 +76,14 @@ public:
         if (auto xml = getXmlFromBinary(data, size); xml && xml->hasTagName(state.state.getType())) {
             auto incoming = juce::ValueTree::fromXml(*xml);
             if (!incoming.isValid()) return;
-            if (!incoming.getChildWithProperty("id", "motion").isValid()) {
-                // A v0.1 project must reload dry, even into a live wet instance.
-                juce::ValueTree legacyMotion("PARAM");
-                legacyMotion.setProperty("id", "motion", nullptr);
-                legacyMotion.setProperty("value", 0.0f, nullptr);
-                incoming.appendChild(legacyMotion, nullptr);
+            for (const auto& spec : kerbline::knobs) {
+                if (incoming.getChildWithProperty("id", spec.id).isValid()) continue;
+                if (auto* param = state.getParameter(spec.id)) {
+                    juce::ValueTree fallback("PARAM");
+                    fallback.setProperty("id", spec.id, nullptr);
+                    fallback.setProperty("value", param->convertFrom0to1(param->getDefaultValue()), nullptr);
+                    incoming.appendChild(fallback, nullptr);
+                }
             }
             state.replaceState(incoming);
         }
@@ -94,11 +101,16 @@ private:
         add("slide", "Glide", 0, 180, 1, 55, "ms");
         add("level", "Level", 0, 1, .01f, .72f, "");
         add("motion", "Motion", 0, 1, .01f, 0.f, "");
+        add("body", "Body", 0, 1, .01f, 1.f, "");
+        add("pluck", "Pluck", 0, 1, .01f, 0.f, "");
+        add("decay", "Decay", 30, 550, 1, 150.f, "ms");
+        add("sweep", "Sweep", 0, 1, .01f, 0.f, "");
         return result;
     }
     kerbline::Engine engine;
     juce::AudioProcessorValueTreeState state;
-    std::atomic<float> *bite, *sub, *length, *slide, *level, *motion;
+    std::atomic<float> *bite, *sub, *length, *slide, *level, *motion, *body, *pluck, *decay, *sweep;
+    std::atomic<float> phaseForUi{-1.f};
 };
 }
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new Plugin(); }

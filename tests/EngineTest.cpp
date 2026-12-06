@@ -127,7 +127,45 @@ static void checkMotion() {
         check(std::hypot(sine[2], cosine[2]) < .01, "Motion is not locked to the tested tempo");
     }
 }
+static void checkPluckAndSweep() {
+    constexpr int rate = 48000;
+    kerbline::Engine pluck, flat;
+    for (auto* e : {&pluck, &flat}) { e->prepare(rate); e->setTempo(120); }
+    pluck.setControls({.86f, .58f, 80, 12, .75f, 0, .7f, .89f, 92, 0});
+    flat.setControls({.86f, .58f, 80, 12, .75f, 0, .7f, 0, 92, 0});
+    for (auto* e : {&pluck, &flat}) e->noteOn(1, 45, 1);
+    sample(pluck, 900);
+    const auto early = sample(pluck, 1800);
+    sample(pluck, 25000); sample(flat, 27700);
+    const auto late = sample(pluck, 2400);
+    const auto sustained = sample(flat, 2400);
+    check(early > late * 3. && late < sustained * .12, "Pluck does not articulate a held note");
+    pluck.noteOff(1, 45);
+    sample(pluck, 20000);
+    pluck.noteOn(1, 45, 1);
+    sample(pluck, 900);
+    check(sample(pluck, 1800) > late * 3., "Pluck does not retrigger after silence");
+
+    kerbline::Engine dry, sweep;
+    for (auto* e : {&dry, &sweep}) { e->prepare(rate); e->setTempo(120); }
+    dry.setControls({1, .68f, 180, 55, .72f, 0, 1, 0, 150, 1});
+    sweep.setControls({1, .68f, 180, 55, .72f, 1, 1, 0, 150, 1});
+    for (auto* e : {&dry, &sweep}) { e->noteOn(1, 45, 1); sample(*e, rate); }
+    double cosines[2]{}, sines[2]{};
+    const double hz[] = {110, 216}; // Sub fundamental and 220 Hz - 4 Hz sideband.
+    for (int n = 0; n < rate; ++n) {
+        const auto delta = sweep.next() - dry.next();
+        for (int j = 0; j < 2; ++j) {
+            const auto a = n * hz[j] * 6.283185307179586 / rate;
+            cosines[j] += delta * std::cos(a);
+            sines[j] += delta * std::sin(a);
+        }
+    }
+    check(std::hypot(cosines[0], sines[0]) < .01, "Filter sweep alters sub fundamental");
+    check(std::hypot(cosines[1], sines[1]) > 5, "Sweep does not include the octave harmonic");
+}
 int main() {
+    checkPluckAndSweep();
     checkMotion();
     const auto dark = spectrum(0);
     const auto bright = spectrum(1);

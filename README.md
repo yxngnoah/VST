@@ -1,5 +1,7 @@
 # Kerbline
 
+[Version 0.3 preview, screenshots, and listening checklist](KERBLINE_PREVIEW.md).
+
 Kerbline is a small monophonic UK garage bass instrument, built separately from WAVE. It uses a sine fundamental and a short harmonic accent, with last-note priority so overlapping notes slide and return to the held note. No samples or external services are used.
 
 | Control | What it does |
