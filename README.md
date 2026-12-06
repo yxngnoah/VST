@@ -2,7 +2,7 @@
 
 [Current v0.4 preview, editor, and audition checklist](KERBLINE_V04.md) · [v0.3 notes](KERBLINE_PREVIEW.md).
 
-Kerbline is a small monophonic UK garage bass instrument, built separately from WAVE. It uses a sine fundamental and a short harmonic accent, with last-note priority so overlapping notes slide and return to the held note. No samples or external services are used.
+Kerbline is a monophonic garage and jump-up bass instrument, built separately from WAVE. It keeps a centered sine fundamental and adds selectable Classic, Reese, Vowel and Ripper upper voices. Overlapping notes use last-note priority. No samples or external services are used.
 
 | Control | What it does |
 | --- | --- |
@@ -38,7 +38,7 @@ Hold a bass note for one bar at 132 BPM, turn Bite up, and compare Motion at zer
 
 ## Scope
 
-One monophonic bass voice, dual-mono output, basic editor, no samples, effects, presets, MIDI pitch bend, or sustain pedal. Use short versus overlapping piano-roll notes to shape the groove. Latency is zero. Native FL Studio verification is separate from automated tests.
+One monophonic bass voice with an optional stereo upper layer, a custom editor, ten factory patches, local patch files, MIDI pitch bend and sustain pedal. No sample playback or separate effects chain. Use short versus overlapping piano-roll notes to shape the groove. Latency is zero. Native FL Studio verification is separate from automated tests.
 
 ## Verification
 

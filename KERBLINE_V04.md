@@ -28,7 +28,7 @@ The resizable editor has all ten factory sounds, a voice selector, a rate select
 1. Keep an older bundle backed up, install the new Windows VST3 bundle, and rescan. Use the same installation path and plugin name as the earlier build.
 2. At **174 BPM**, import `demo/Kerbline-JumpUp-174.mid` into Kerbline's Piano Roll (Ctrl+M). Play it with **Jump Stab** and **Steel Ripper** at matched listening levels. The first part has short hits; the second has a hold and overlap. Choose which has a better front edge and which sounds too harsh.
 3. Try **Wide Reese** on the same phrase, then vary Width from zero to full. Check stereo headphones and in mono. The upper layer should change, but the sub should not wander. For garage, the original `demo/Kerbline-132.mid` and **Garage Pluck** are still there.
-4. Save a preset, change one control, open the saved preset, and check that it restores. Click a knob and press Space; if intercepted, confirm the FL wrapper's host-first keystroke setting is off for the plugin's priority.
+4. Save a preset, change one control, open the saved preset, and check that it restores. Click a knob and press Space; if intercepted, turn off **Allow the plugin to handle keystrokes before the host does** in the FL wrapper.
 
 ## One focused review for Sonnet
 
