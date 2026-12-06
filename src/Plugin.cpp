@@ -34,7 +34,7 @@ public:
         engine.setControls({bite->load(), sub->load(), length->load(), slide->load(), level->load()});
         int last = 0;
         const auto render = [&](int first, int end) {
-            auto** dest = out.getArrayOfWritePointers();
+            auto* const* dest = out.getArrayOfWritePointers();
             for (int sample = first; sample < end; ++sample) {
                 const auto value = engine.next();
                 for (int channel = 0; channel < out.getNumChannels(); ++channel)
@@ -73,7 +73,7 @@ private:
         juce::AudioProcessorValueTreeState::ParameterLayout result;
         const auto add = [&](const char* id, const char* name, float lo, float hi, float step, float value, const char* units) {
             result.add(std::make_unique<juce::AudioParameterFloat>(
-                juce::ParameterID{id, 1}, name, juce::NormalisableRange<float>{lo, hi, step}, value, units));
+                juce::ParameterID{id, 1}, name, juce::NormalisableRange<float>{lo, hi, step}, value, juce::AudioParameterFloatAttributes{}.withLabel(units)));
         };
         add("bite", "Bite", 0, 1, .01f, .48f, "");
         add("sub", "Sub", 0, 1, .01f, .68f, "");

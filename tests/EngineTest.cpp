@@ -25,7 +25,29 @@ static int rises(kerbline::Engine& e, int n) {
     }
     return count;
 }
+static std::pair<double, double> spectrum(float bite) {
+    kerbline::Engine e;
+    constexpr double rate = 48000;
+    e.prepare(rate);
+    e.setControls({bite, .68f, 180, 0, .72f});
+    e.noteOn(1, 45, 1);
+    sample(e, 24000);
+    double cosine[2]{}, sine[2]{};
+    for (int i = 0; i < 48000; ++i) {
+        const auto s = e.next();
+        for (int j = 0; j < 2; ++j) {
+            const auto a = i * 6.283185307179586 * 110 * (1 + 2*j) / rate;
+            cosine[j] += s * std::cos(a);
+            sine[j] += s * std::sin(a);
+        }
+    }
+    return {std::hypot(sine[0], cosine[0]), std::hypot(sine[1], cosine[1])};
+}
 int main() {
+    const auto dark = spectrum(0);
+    const auto bright = spectrum(1);
+    check(std::abs(dark.first - bright.first) < .001 * dark.first, "Bite changes sub fundamental");
+    check(bright.second > dark.second + 100, "Bite does not add its third harmonic");
     for (auto rate : {44100, 48000, 96000}) {
         kerbline::Engine e;
         e.prepare(rate);
