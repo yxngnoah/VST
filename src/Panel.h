@@ -8,7 +8,7 @@ struct KnobSpec {
     const char* label;
     const char* help;
 };
-inline constexpr std::array<KnobSpec, 14> knobs {{
+inline constexpr std::array<KnobSpec, 15> knobs {{
     {"bite", "Bite", "Brightness and edge of the upper voice."},
     {"body", "Body", "Amount of the octave harmonic. Turn it off for a pure sub."},
     {"sub", "Sub", "Blend toward the centered fundamental."},
@@ -22,7 +22,8 @@ inline constexpr std::array<KnobSpec, 14> knobs {{
     {"edge", "Edge", "Moves the alternate voice toward its brighter or more resonant shape."},
     {"width", "Width", "Spreads the alternate upper voice across stereo. Sub stays centered."},
     {"grit", "Grit", "Adds upper harmonics to the alternate voice without boosting the sub."},
-    {"rise", "Attack (ms)", "Softens the first edge of each note."}
+    {"rise", "Attack (ms)", "Softens the first edge of each note."},
+    {"talk", "Talk", "Vowel and Ripper only: starts tight and opens on held notes. Zero leaves the old tone alone."}
 }};
 struct Patch {
     const char* name;
@@ -31,7 +32,7 @@ struct Patch {
     int model = 0, rate = 1;
 };
 // Values follow knob order above, not host parameter order.
-inline constexpr std::array<Patch, 10> factory {{
+inline constexpr std::array<Patch, 12> factory {{
     {"Garage Pluck", "Bright snap, quick decay, steady low end.",
         {.86f,.70f,.58f,.75f,.89f,92.f,80.f,12.f,.13f,.70f,.45f,0,0,4.f},0,1},
     {"Clean Sub", "A centered sine for holding the bottom under a kick.",
@@ -51,7 +52,11 @@ inline constexpr std::array<Patch, 10> factory {{
     {"Glass Pluck", "A light resonant hit with a softer body.",
         {.92f,1,.42f,.71f,.78f,110.f,92.f,9.f,.14f,.37f,.85f,.4f,.12f,6.f},2,1},
     {"Backroom Reese", "Dark, less wide Reese with a triplet lilt.",
-        {.68f,1,.72f,.77f,.12f,185.f,145.f,70.f,.62f,.66f,.29f,.41f,.25f,5.f},1,3}
+        {.68f,1,.72f,.77f,.12f,185.f,145.f,70.f,.62f,.66f,.29f,.41f,.25f,5.f},1,3},
+    {"Gutter Bark", "Short hits bark; let one ring to open the vowel.",
+        {.92f,1,.61f,.73f,.22f,112.f,75.f,18.f,.03f,.35f,.51f,.24f,.41f,4.f,.94f},2,2},
+    {"Callbox Ripper", "Bright held answers under fast drums, with a narrow start.",
+        {.94f,1,.60f,.70f,.07f,170.f,140.f,48.f,.10f,.55f,.53f,.44f,.62f,8.f,.82f},3,1}
 }};
 inline void loadPatch(juce::AudioProcessorValueTreeState& params, std::size_t index) {
     if (index >= factory.size()) return;
@@ -241,7 +246,7 @@ public:
         auto tone = tonePanel.reduced(10);
         auto toneBar = tone.removeFromTop(25);
         voiceMenu.setBounds(toneBar.removeFromRight(124));
-        placeDials(tone, std::array<std::size_t, 7>{0, 1, 2, 10, 11, 12, 3});
+        placeDials(tone, std::array<std::size_t, 8>{0, 1, 2, 10, 14, 11, 12, 3});
 
         motionPanel = layout.removeFromRight(juce::roundToInt(layout.getWidth() * .37f));
         layout.removeFromRight(8);

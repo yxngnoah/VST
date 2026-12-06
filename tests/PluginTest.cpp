@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
     check(audio.getMagnitude(64, 192) == 0, "MIDI all sound off did not stop");
     auto* param = p->getParameters()[0];
     param->setValueNotifyingHost(.87f);
-    check(p->getParameters().size() == 16, "missing Motion parameter");
+    check(p->getParameters().size() == 17, "missing Motion parameter");
     check(p->getParameters()[5]->getValue() == 0, "Motion default must be zero");
     p->getParameters()[5]->setValueNotifyingHost(.79f);
     juce::MemoryBlock saved;
@@ -39,10 +39,13 @@ int main(int argc, char** argv) {
     const auto motionNode = oldState.getChildWithProperty("id", "motion");
     check(motionNode.isValid(), "missing saved Motion node");
     oldState.removeChild(motionNode, nullptr);
+    oldState.removeChild(oldState.getChildWithProperty("id", "talk"), nullptr);
+    reloaded->getParameters()[16]->setValueNotifyingHost(.94f);
     juce::MemoryBlock legacy;
     juce::AudioProcessor::copyXmlToBinary(*oldState.createXml(), legacy);
     reloaded->setStateInformation(legacy.getData(), static_cast<int>(legacy.getSize()));
     check(reloaded->getParameters()[5]->getValue() == 0, "legacy state does not clear Motion");
+    check(reloaded->getParameters()[16]->getValue() == 0, "legacy state does not clear Talk");
     // A v0.2 project has no Body/Pluck/Decay/Sweep fields. Simulate loading
     // one into a previously edited v0.3 instance.
     for (int i = 6; i < 10; ++i) reloaded->getParameters()[i]->setValueNotifyingHost(.75f);
@@ -80,7 +83,7 @@ int main(int argc, char** argv) {
         if (auto* combo = dynamic_cast<juce::ComboBox*>(child); combo && combo->getTitle() == "Factory presets")
             factory = combo;
     }
-    check(factory && factory->getNumItems() == 10, "extended factory browser missing");
+    check(factory && factory->getNumItems() == 12, "extended factory browser missing");
     factory->setSelectedId(7, juce::sendNotificationSync); // Steel Ripper
     check(p->getParameters()[14]->getValue() == 1.f, "factory Ripper voice not selected");
     check(p->getParameters()[11]->getValue() > .4f, "factory Ripper width not loaded");
@@ -88,6 +91,13 @@ int main(int argc, char** argv) {
     reloaded->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
     check(reloaded->getParameters()[14]->getValue() == 1.f && reloaded->getParameters()[11]->getValue() > .4f,
           "expanded sound controls did not restore");
+    factory->setSelectedId(11, juce::sendNotificationSync);
+    check(p->getParameters()[16]->getValue() > .9f, "Gutter Bark did not load Talk");
+    p->getStateInformation(saved);
+    reloaded->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    check(reloaded->getParameters()[16]->getValue() > .9f, "Talk did not recall");
+    factory->setSelectedId(7, juce::sendNotificationSync);
+    check(p->getParameters()[16]->getValue() == 0, "old presets must clear Talk");
     juce::AudioBuffer<float> stereo(2, 1024);
     p->prepareToPlay(48000, 1024);
     midi.addEvent(juce::MidiMessage::noteOn(1, 42, .9f), 0);
@@ -119,7 +129,7 @@ int main(int argc, char** argv) {
             used.add(bounds);
             check(!child->getWantsKeyboardFocus(), "editor control requests keyboard focus");
         }
-        check(used.size() == 36, "editor control missing");
+        check(used.size() == 38, "editor control missing");
     };
     const auto savePng = [&](const char* arg, const juce::Image& picture) {
         auto target = juce::File(juce::String::fromUTF8(arg));
@@ -132,6 +142,7 @@ int main(int argc, char** argv) {
     ui->setSize(775, 494);
     factory->setSelectedId(7, juce::sendNotificationSync); // Steel Ripper
     verifyLayout();
+    factory->setSelectedId(11, juce::sendNotificationSync); // Gutter Bark
     const auto minPaint = ui->createComponentSnapshot(ui->getLocalBounds());
     check(minPaint.isValid() && minPaint.getWidth() == 775, "small editor did not paint");
     if (argc >= 3) savePng(argv[2], minPaint);

@@ -328,6 +328,45 @@ static void checkAllNotesOffWithPedal() {
 }
 
 
+static void checkTalk(int rate, int voice) {
+    kerbline::Engine dry, talk;
+    kerbline::Controls c{.94f, .60f, 115, 0, .73f, 0, 1, 0, 150, 0, .5f, .55f, .6f, 4.f, voice, 1};
+    for (auto* e : {&dry, &talk}) {
+        e->prepare(rate);
+        c.talk = e == &talk ? 1.f : 0.f;
+        e->setControls(c);
+        e->noteOn(1, 45, 1);
+    }
+    double early = 0;
+    for (int i = 0; i < rate / 20; ++i) {
+        const double change = talk.next() - dry.next();
+        early += change * change;
+    }
+    sample(talk, rate / 2);
+    sample(dry, rate / 2);
+    double dSin = 0, dCos = 0, rSin = 0, rCos = 0, rms = 0;
+    for (int i = 0; i < rate / 5; ++i) {
+        const auto t = 6.283185307179586 * 110. * i / rate;
+        const auto a = talk.next(), b = dry.next();
+        check(std::isfinite(a) && std::abs(a) <= 1 && std::abs(talk.right()) <= 1,
+              "Talk sample out of range");
+        const double change = .5 * ((static_cast<double>(a) - b) + (static_cast<double>(talk.right()) - dry.right()));
+        dSin += change * std::sin(t); dCos += change * std::cos(t);
+        rSin += b * std::sin(t); rCos += b * std::cos(t);
+        rms += change * change;
+    }
+    if (voice < 2) {
+        check(early == 0 && rms == 0, "Talk changes Classic or Reese");
+        return;
+    }
+    check(std::sqrt(early / (rate / 20)) > .008, "Talk does not shape the attack");
+    check(std::sqrt(rms / (rate / 5)) > .008, "Talk did not change the held tone");
+    check(std::hypot(dSin, dCos) < .002 * std::hypot(rSin, rCos), "Talk changes the held fundamental");
+    talk.noteOff(1, 45);
+    sample(talk, rate);
+    check(sample(talk, 100) == 0, "Talk prevented note release");
+}
+
 int main(int argc, char** argv) {
     if (argc == 2) {
         const std::string_view mode = argv[1];
@@ -349,6 +388,7 @@ int main(int argc, char** argv) {
         checkIdleBend(rate, 1, 16383, 8192);
         checkIdleBend(rate, 2, 0, 16383);
         checkAttackReturnsToDefault(rate);
+        for (int voice = 0; voice < 4; ++voice) checkTalk(rate, voice);
         checkContinuity(rate);
         kerbline::Engine e;
         e.prepare(rate);

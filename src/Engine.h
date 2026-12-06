@@ -11,6 +11,7 @@ struct Controls {
     float body = 1.f, pluck = 0.f, decay = 150.f, sweep = 0.f;
     float edge = .45f, width = 0.f, grit = 0.f, rise = 4.f;
     int model = 0, rate = 1;
+    float talk = 0.f;
 };
 
 class Engine {
@@ -25,6 +26,7 @@ public:
     void reset() noexcept {
         count = 0; envelope = 0; accent = 0; target = pitch = 45;
         phase = 0; pulsePhase = 0; velocity = 0; desiredVelocity = 0; pluckTarget = 0; pluckShape = 0;
+        talkAge = 0.; talkShape = -1.;
         color.reset(); pedal.fill(false); bend.fill(0.); bent = 0.; lastRight = 0.f;
     }
     void setTempo(double bpm) noexcept {
@@ -52,7 +54,8 @@ public:
             // A fresh note starts at this channel's current wheel value.
             // While legato, keep smoothing bend across retargets.
             bent = bend[static_cast<std::size_t>(channel - 1)];
-            if (envelope < 1e-5) { phase = 0; pulsePhase = 0; color.reset(); }
+            talkAge = 0.;
+            if (envelope < 1e-5) { phase = 0; pulsePhase = 0; talkShape = -1.; color.reset(); }
         }
     }
     void noteOff(int channel, int note) noexcept {
@@ -112,6 +115,9 @@ public:
         // Single-precision smoothing can stall just short of the target.
         // Finish only when the next step can no longer change the float.
         if (current.rise == previousRise) current.rise = settings.rise;
+        const auto previousTalk = current.talk;
+        approach(current.talk, settings.talk);
+        if (current.talk == previousTalk) current.talk = settings.talk;
         double modelMix = 0;
         for (std::size_t i = 0; i < weights.size(); ++i) {
             const auto goal = (settings.model == static_cast<int>(i + 1)) ? 1. : 0.;
@@ -120,6 +126,12 @@ public:
             modelMix += weights[i];
         }
         const bool gate = count != 0;
+        // A fresh note starts tight and opens over 280 ms. Legato continues
+        // the gesture; release sustains the last target instead of advancing it.
+        if (gate) talkAge = std::min(1., talkAge + 1. / (.28 * fs));
+        const auto progress = std::clamp((talkAge - .09) / .91, 0., 1.);
+        const auto talkTarget = 2. * progress * progress * (3. - 2. * progress) - 1.;
+        talkShape += attack * (talkTarget - talkShape);
         const auto base = 1. - envelope;
         if (gate) envelope += (current.rise == 4.f ? attack : coef(.001 * current.rise)) * base;
         else envelope *= 1. - coef(.001 * current.length / 6.);
@@ -185,8 +197,11 @@ public:
             upper.side += weights[index] * frame.side;
         };
         if (weights[0] > 0) add(0, color.reese(hz, fs, morph, current.edge, grit, openness));
-        if (weights[1] > 0) add(1, color.resonant(false, carrierPhase, hz, fs, morph, grit, openness));
-        if (weights[2] > 0) add(2, color.resonant(true, carrierPhase, hz, fs, morph, grit, openness));
+        // Talk moves only the formant banks, never the carrier or the sub.
+        const auto talkMorph = current.talk == 0.f ? morph
+            : std::clamp(morph + .59 * current.talk * talkShape, 0., 1.);
+        if (weights[1] > 0) add(1, color.resonant(false, carrierPhase, hz, fs, talkMorph, grit, openness));
+        if (weights[2] > 0) add(2, color.resonant(true, carrierPhase, hz, fs, talkMorph, grit, openness));
         color.advance(hz / fs, static_cast<double>(current.edge));
         const auto tone = (.55 + .45 * bite) * (.98 - .48 * c);
         const auto mid = signal * (1. - modelMix) + foundation * modelMix + tone * upper.mid;
@@ -217,6 +232,7 @@ private:
     double envelope = 0, accent = 0, pitch = 45, target = 45, phase = 0;
     double velocity = 0, desiredVelocity = 0, pulsePhase = 0, tempo = 120.;
     double pluckTarget = 0, pluckShape = 0;
+    double talkAge = 0., talkShape = -1.;
     Controls current{}, settings{};
     double coef(double seconds) const noexcept { return 1. - std::exp(-1. / (seconds * fs)); }
     void approach(float& value, float end) const noexcept {
