@@ -36,3 +36,5 @@ One monophonic bass voice, dual-mono output, basic editor, no samples, effects, 
 ## Verification
 
 Windows x64 Release compiled with MSVC 19.44. Both CTest suites passed. The engine tests verify pitch, last-note fallback, note release, velocity, output bounds at 44.1/48/96 kHz, and that Bite changes the third harmonic without changing the fundamental. The wrapper tests sample-offset MIDI, stereo consistency, hard stop, and saved parameter recall. The VST3 passed pluginval strictness 8 with GUI tests skipped. The FL Studio listening test above has not yet been run.
+
+The transition regression compares the first retargeted sample to a held-note reference, checks maximum sample steps during glide and release, and confirms 32 consecutive zero samples at cutoff. Tested at three sample rates, three glide settings, and four event offsets. Maximum cutoff step was below 0.000001 full scale.

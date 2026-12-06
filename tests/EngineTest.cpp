@@ -43,12 +43,65 @@ static std::pair<double, double> spectrum(float bite) {
     }
     return {std::hypot(sine[0], cosine[0]), std::hypot(sine[1], cosine[1])};
 }
+static void checkContinuity(int rate) {
+    double largestJump = 0, cutoffJump = 0;
+    for (float glide : {0.f, 55.f, 180.f}) {
+        for (int offset : {0, 29, 96, 333}) {
+            kerbline::Engine e;
+            e.prepare(rate);
+            e.setControls({1, 1, 45, glide, 1});
+            e.noteOn(1, 43, 1);
+            sample(e, rate / 16);
+            e.noteOn(2, 52, 1);
+            sample(e, rate / 8 + offset);
+            auto previous = e.next();
+            auto heldReference = e;
+            e.noteOff(2, 52);
+            auto now = e.next();
+            // Same phase, envelope, and velocity at the boundary; only the
+            // pitch trajectory from this point should differ.
+            check(std::abs(now - heldReference.next()) < 1e-5f,
+                  "retarget resets phase or amplitude at the MIDI boundary");
+            for (int i = 0; i < rate / 100; ++i) {
+                largestJump = std::max(largestJump, static_cast<double>(std::abs(now - previous)));
+                previous = now;
+                now = e.next();
+            }
+            e.noteOff(1, 43);
+            int silentSamples = 0;
+            double candidateCutoffJump = 0;
+            for (int i = 0; i < rate / 4; ++i) {
+                previous = now;
+                now = e.next();
+                const auto delta = static_cast<double>(std::abs(now - previous));
+                largestJump = std::max(largestJump, delta);
+                // Exact silence persisting across more than a waveform
+                // zero crossing establishes an actual tail cutoff.
+                if (now == 0.f) {
+                    if (silentSamples == 0) candidateCutoffJump = delta;
+                    if (++silentSamples == 32) {
+                        cutoffJump = std::max(cutoffJump, candidateCutoffJump);
+                        break;
+                    }
+                } else {
+                    silentSamples = 0;
+                }
+            }
+            check(silentSamples == 32, "short release did not reach stable silence");
+        }
+    }
+    check(largestJump < .08, "large step during low-note retarget or release");
+    check(cutoffJump < 1e-6, "release cutoff has a residual step");
+    std::cout << rate << " Hz: largest low-note transition step " << largestJump
+              << ", largest cutoff step " << cutoffJump << '\n';
+}
 int main() {
     const auto dark = spectrum(0);
     const auto bright = spectrum(1);
     check(std::abs(dark.first - bright.first) < .001 * dark.first, "Bite changes sub fundamental");
     check(bright.second > dark.second + 100, "Bite does not add its third harmonic");
     for (auto rate : {44100, 48000, 96000}) {
+        checkContinuity(rate);
         kerbline::Engine e;
         e.prepare(rate);
         e.setControls({0, 1, 180, 0, .8f});
