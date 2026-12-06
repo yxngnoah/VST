@@ -45,11 +45,11 @@ static std::pair<double, double> spectrum(float bite) {
 }
 static void checkContinuity(int rate) {
     double largestJump = 0, cutoffJump = 0;
-    for (float glide : {0.f, 55.f, 180.f}) {
+    for (float bite : {0.f, 1.f}) for (float glide : {0.f, 55.f, 180.f}) {
         for (int offset : {0, 29, 96, 333}) {
             kerbline::Engine e;
             e.prepare(rate);
-            e.setControls({1, 1, 45, glide, 1});
+            e.setControls({bite, 1, 45, glide, 1});
             e.noteOn(1, 43, 1);
             sample(e, rate / 16);
             e.noteOn(2, 52, 1);
@@ -62,7 +62,7 @@ static void checkContinuity(int rate) {
             // pitch trajectory from this point should differ.
             check(std::abs(now - heldReference.next()) < 1e-5f,
                   "retarget resets phase or amplitude at the MIDI boundary");
-            for (int i = 0; i < rate / 100; ++i) {
+            for (int i = 0; i < 9 * rate / 10; ++i) {
                 largestJump = std::max(largestJump, static_cast<double>(std::abs(now - previous)));
                 previous = now;
                 now = e.next();
@@ -90,7 +90,8 @@ static void checkContinuity(int rate) {
             check(silentSamples == 32, "short release did not reach stable silence");
         }
     }
-    check(largestJump < .08, "large step during low-note retarget or release");
+    // Keep margin over the measured slope of the fixed test tone.
+    check(largestJump < .04 * 44100. / rate, "large step during low-note retarget or release");
     check(cutoffJump < 1e-6, "release cutoff has a residual step");
     std::cout << rate << " Hz: largest low-note transition step " << largestJump
               << ", largest cutoff step " << cutoffJump << '\n';
