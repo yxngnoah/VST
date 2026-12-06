@@ -8,7 +8,7 @@ public:
         state(*this, nullptr, "KerblineParameters", makeLayout()),
         bite(state.getRawParameterValue("bite")), sub(state.getRawParameterValue("sub")),
         length(state.getRawParameterValue("length")), slide(state.getRawParameterValue("slide")),
-        level(state.getRawParameterValue("level")) {}
+        level(state.getRawParameterValue("level")), motion(state.getRawParameterValue("motion")) {}
     const juce::String getName() const override { return "Kerbline"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
@@ -31,7 +31,12 @@ public:
     }
     void processBlock(juce::AudioBuffer<float>& out, juce::MidiBuffer& midi) override {
         juce::ScopedNoDenormals denormals;
-        engine.setControls({bite->load(), sub->load(), length->load(), slide->load(), level->load()});
+        double tempo = 120.;
+        if (auto* playhead = getPlayHead())
+            if (auto pos = playhead->getPosition())
+                if (auto bpm = pos->getBpm()) tempo = *bpm;
+        engine.setTempo(tempo);
+        engine.setControls({bite->load(), sub->load(), length->load(), slide->load(), level->load(), motion->load()});
         int last = 0;
         const auto render = [&](int first, int end) {
             auto* const* dest = out.getArrayOfWritePointers();
@@ -64,8 +69,16 @@ public:
     }
     void setStateInformation(const void* data, int size) override {
         if (auto xml = getXmlFromBinary(data, size); xml && xml->hasTagName(state.state.getType())) {
-            const auto incoming = juce::ValueTree::fromXml(*xml);
-            if (incoming.isValid()) state.replaceState(incoming);
+            auto incoming = juce::ValueTree::fromXml(*xml);
+            if (!incoming.isValid()) return;
+            if (!incoming.getChildWithProperty("id", "motion").isValid()) {
+                // A v0.1 project must reload dry, even into a live wet instance.
+                juce::ValueTree legacyMotion("PARAM");
+                legacyMotion.setProperty("id", "motion", nullptr);
+                legacyMotion.setProperty("value", 0.0f, nullptr);
+                incoming.appendChild(legacyMotion, nullptr);
+            }
+            state.replaceState(incoming);
         }
     }
 private:
@@ -80,11 +93,12 @@ private:
         add("length", "Release", 45, 440, 1, 180, "ms");
         add("slide", "Glide", 0, 180, 1, 55, "ms");
         add("level", "Level", 0, 1, .01f, .72f, "");
+        add("motion", "Motion", 0, 1, .01f, 0.f, "");
         return result;
     }
     kerbline::Engine engine;
     juce::AudioProcessorValueTreeState state;
-    std::atomic<float> *bite, *sub, *length, *slide, *level;
+    std::atomic<float> *bite, *sub, *length, *slide, *level, *motion;
 };
 }
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new Plugin(); }

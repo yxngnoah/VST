@@ -96,7 +96,39 @@ static void checkContinuity(int rate) {
     std::cout << rate << " Hz: largest low-note transition step " << largestJump
               << ", largest cutoff step " << cutoffJump << '\n';
 }
+static void checkMotion() {
+    for (double bpm : {60., 120., 180.}) {
+        kerbline::Engine dry, wet, dark, darkWet;
+        for (auto* e : {&dry, &wet, &dark, &darkWet}) {
+            e->prepare(48000);
+            e->setTempo(bpm);
+        }
+        dry.setControls({1, .68f, 180, 55, .72f, 0});
+        wet.setControls({1, .68f, 180, 55, .72f, 1});
+        dark.setControls({0, .68f, 180, 55, .72f, 0});
+        darkWet.setControls({0, .68f, 180, 55, .72f, 1});
+        for (auto* e : {&dry, &wet, &dark, &darkWet}) {
+            e->noteOn(1, 45, 1);
+            sample(*e, 48000);
+        }
+        const double f[] = {110., 330. - bpm / 30., 330. - (bpm / 30. + 1.)};
+        double sine[3]{}, cosine[3]{};
+        for (int i = 0; i < 48000; ++i) {
+            const auto diff = wet.next() - dry.next();
+            check(dark.next() == darkWet.next(), "Motion changes the dark (no Bite) voice");
+            for (int j = 0; j < 3; ++j) {
+                const auto angle = 6.283185307179586 * f[j] * i / 48000.;
+                sine[j] += diff * std::sin(angle);
+                cosine[j] += diff * std::cos(angle);
+            }
+        }
+        check(std::hypot(sine[0], cosine[0]) < .01, "Motion alters the fundamental");
+        check(std::hypot(sine[1], cosine[1]) > 10, "Missing eighth-note sideband");
+        check(std::hypot(sine[2], cosine[2]) < .01, "Motion is not locked to the tested tempo");
+    }
+}
 int main() {
+    checkMotion();
     const auto dark = spectrum(0);
     const auto bright = spectrum(1);
     check(std::abs(dark.first - bright.first) < .001 * dark.first, "Bite changes sub fundamental");

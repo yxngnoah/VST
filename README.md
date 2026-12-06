@@ -9,6 +9,7 @@ Kerbline is a small monophonic UK garage bass instrument, built separately from 
 | Release | Sets approximately how long the sound takes to decay by 52 dB after note-off. |
 | Glide | Sets the glide time constant between overlapping notes; zero means instant retuning. |
 | Level | Sets the output level. |
+| Motion | Adds an eighth-note pulse to the Bite harmonics, without pulsing the sub. Zero preserves the original sound; higher values deepen the pulse. |
 
 ## Build on Windows
 
@@ -29,6 +30,10 @@ CMake retrieves the pinned JUCE source. An offline build can pass `-DFETCHCONTEN
 3. Set 132 BPM. Import `demo/Kerbline-132.mid` in the piano roll (Ctrl+M), or use MIDI pitches 45, 48, 43, 45 for a low bass phrase. Leave a gap after the first note; overlap the second and third just slightly. With Glide up, hear the pitch slide only across the overlap. Release both and check for silence. With Bite up, hear the upper tone change; the bass should stay centered.
 4. Change Bite and Sub, save the project, reopen it, and confirm both values and the sound return.
 
+## Listen for Motion in v0.2
+
+Hold a bass note for one bar at 132 BPM, turn Bite up, and compare Motion at zero and full. Listen for two pulses per beat; the sub should stay steady. Change the tempo and hear the rate follow. Without tempo information from the host, it uses 120 BPM. A note after silence starts the pulse at its brightest; overlapping notes and short retriggers with an audible tail preserve phase. Save and reopen to confirm Motion is recalled. This build has not yet been listened to in FL Studio.
+
 ## Scope
 
 One monophonic bass voice, dual-mono output, basic editor, no samples, effects, presets, MIDI pitch bend, or sustain pedal. Use short versus overlapping piano-roll notes to shape the groove. Latency is zero. Native FL Studio verification is separate from automated tests.
@@ -38,3 +43,5 @@ One monophonic bass voice, dual-mono output, basic editor, no samples, effects, 
 Windows x64 Release compiled with MSVC 19.44. Both CTest suites passed. The engine tests verify pitch, last-note fallback, note release, velocity, output bounds at 44.1/48/96 kHz, and that Bite changes the third harmonic without changing the fundamental. The wrapper tests sample-offset MIDI, stereo consistency, hard stop, and saved parameter recall. The VST3 passed pluginval strictness 8 with GUI tests skipped. The FL Studio listening test above has not yet been run.
 
 The transition regression compares the first retargeted sample to a held-note reference, checks maximum sample steps during glide and release, and confirms 32 consecutive zero samples at cutoff. Tested at three sample rates, three glide settings, four event offsets, and both extremes of Bite. The glide is observed for 900 ms (five time constants at the slowest setting), with a sample-rate-adjusted maximum-step limit. Maximum cutoff step was below 0.000001 full scale.
+
+v0.2 validation: both CTest suites and headless pluginval level 8 passed. A Release build comparison against v0.1 was bit-exact for 376,200 Motion-zero samples at 44.1/48/96 kHz. Tests also checked the eighth-note sidebands at 60/120/180 BPM, unchanged fundamental, and zero Motion on legacy state load.

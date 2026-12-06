@@ -6,7 +6,7 @@
 
 namespace kerbline {
 struct Controls {
-    float bite = .48f, sub = .68f, length = 180.f, slide = 55.f, level = .72f;
+    float bite = .48f, sub = .68f, length = 180.f, slide = 55.f, level = .72f, motion = 0.f;
 };
 
 class Engine {
@@ -20,7 +20,10 @@ public:
     }
     void reset() noexcept {
         count = 0; envelope = 0; accent = 0; target = pitch = 45;
-        phase = 0; velocity = 0; desiredVelocity = 0;
+        phase = 0; pulsePhase = 0; velocity = 0; desiredVelocity = 0;
+    }
+    void setTempo(double bpm) noexcept {
+        tempo = std::isfinite(bpm) && bpm > 0. ? std::clamp(bpm, 1., 480.) : 120.;
     }
     void setControls(Controls c) noexcept {
         settings = c;
@@ -36,7 +39,7 @@ public:
         desiredVelocity = .25 + .75 * held[count - 1].velocity;
         if (!legato) {
             pitch = target; accent = 1;
-            if (envelope < 1e-5) phase = 0;
+            if (envelope < 1e-5) { phase = 0; pulsePhase = 0; }
         }
     }
     void noteOff(int channel, int note) noexcept {
@@ -54,6 +57,7 @@ public:
         approach(current.length, settings.length);
         approach(current.slide, settings.slide);
         approach(current.level, settings.level);
+        approach(current.motion, settings.motion);
         const bool gate = count != 0;
         const auto base = 1. - envelope;
         if (gate) envelope += attack * base;
@@ -66,12 +70,18 @@ public:
         phase += hz / fs;
         phase -= std::floor(phase);
         accent *= 1. - coef(.041);
+        const auto pulse = .5 + .5 * std::cos(pulsePhase * 6.283185307179586);
+        pulsePhase += tempo / (30. * fs);
+        pulsePhase -= std::floor(pulsePhase);
+        // Scale only Bite harmonics. Start bright; leave sub and lower body intact.
+        const auto depth = static_cast<double>(current.motion);
         const auto bite = static_cast<double>(current.bite);
+        const auto pulseGain = 1. - depth * (1. - pulse);
         const auto body = .35 * std::sin(rad)
                         + (.11 + .16 * accent) * partial(rad, hz, 2)
-                        + bite * (.22 + .26 * accent) * partial(rad, hz, 3)
-                        + bite * (.10 + .17 * accent) * partial(rad, hz, 5)
-                        + bite * bite * (.09 + .11 * accent) * partial(rad, hz, 7);
+                        + bite * pulseGain * (.22 + .26 * accent) * partial(rad, hz, 3)
+                        + bite * pulseGain * (.10 + .17 * accent) * partial(rad, hz, 5)
+                        + bite * bite * pulseGain * (.09 + .11 * accent) * partial(rad, hz, 7);
         // Fundamental stays centered and is not sent through brightness shaping.
         const auto c = static_cast<double>(current.sub);
         const auto signal = (.48 - .22 * c) * body + .56 * c * std::sin(rad);
@@ -84,7 +94,7 @@ private:
     bool configured = false;
     double fs = 48000., smooth = .001, attack = .005;
     double envelope = 0, accent = 0, pitch = 45, target = 45, phase = 0;
-    double velocity = 0, desiredVelocity = 0;
+    double velocity = 0, desiredVelocity = 0, pulsePhase = 0, tempo = 120.;
     Controls current{}, settings{};
     double coef(double seconds) const noexcept { return 1. - std::exp(-1. / (seconds * fs)); }
     void approach(float& value, float end) const noexcept {
