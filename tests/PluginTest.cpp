@@ -104,14 +104,38 @@ int main(int argc, char** argv) {
     press("Garage Pluck");
     const auto firstPaint = ui->createComponentSnapshot(ui->getLocalBounds());
     check(firstPaint.isValid() && firstPaint.getWidth() == ui->getWidth(), "editor snapshot failed");
-    if (argc == 2) {
-        auto target = juce::File(juce::String::fromUTF8(argv[1]));
+    const auto verifyLayout = [&] {
+        juce::Array<juce::Rectangle<int>> used;
+        for (auto* child : ui->getChildren()) {
+            if (dynamic_cast<juce::Slider*>(child) == nullptr
+                && dynamic_cast<juce::Label*>(child) == nullptr
+                && dynamic_cast<juce::TextButton*>(child) == nullptr
+                && dynamic_cast<juce::ComboBox*>(child) == nullptr) continue;
+            const auto bounds = child->getBounds();
+            check(!bounds.isEmpty() && ui->getLocalBounds().contains(bounds),
+                  "editor control is clipped");
+            for (const auto& other : used)
+                check(!other.intersects(bounds), "editor controls overlap");
+            used.add(bounds);
+            check(!child->getWantsKeyboardFocus(), "editor control requests keyboard focus");
+        }
+        check(used.size() == 36, "editor control missing");
+    };
+    const auto savePng = [&](const char* arg, const juce::Image& picture) {
+        auto target = juce::File(juce::String::fromUTF8(arg));
         juce::FileOutputStream png(target);
         check(png.openedOk() && png.setPosition(0), "could not open preview PNG");
-        check(png.truncate().wasOk() && juce::PNGImageFormat().writeImageToStream(firstPaint, png), "could not write preview PNG");
-    }
+        check(png.truncate().wasOk() && juce::PNGImageFormat().writeImageToStream(picture, png), "could not write preview PNG");
+    };
+    verifyLayout();
+    if (argc >= 2) savePng(argv[1], firstPaint);
     ui->setSize(775, 494);
+    factory->setSelectedId(7, juce::sendNotificationSync); // Steel Ripper
+    verifyLayout();
     const auto minPaint = ui->createComponentSnapshot(ui->getLocalBounds());
     check(minPaint.isValid() && minPaint.getWidth() == 775, "small editor did not paint");
+    if (argc >= 3) savePng(argv[2], minPaint);
+    ui->setSize(1250, 800);
+    verifyLayout();
     std::cout << "Plugin OK: sample-offset MIDI, clean stop, dual mono, state restore\n";
 }

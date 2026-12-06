@@ -17,7 +17,7 @@ inline constexpr std::array<KnobSpec, 14> knobs {{
     {"decay", "Decay (ms)", "Time scale of the pluck. Has no effect at Pluck zero."},
     {"length", "Release (ms)", "How long the sound rings after note-off."},
     {"slide", "Glide (ms)", "How quickly overlapping notes slide to the next pitch."},
-    {"motion", "Motion", "Depth of the tempo-synced eighth-note movement."},
+    {"motion", "Depth", "Depth of the tempo-synced upper-layer movement."},
     {"sweep", "Sweep", "Blend from upper-layer volume pulse to rhythmic tone filtering."},
     {"edge", "Edge", "Moves the alternate voice toward its brighter or more resonant shape."},
     {"width", "Width", "Spreads the alternate upper voice across stereo. Sub stays centered."},
@@ -72,21 +72,90 @@ inline void loadPatch(juce::AudioProcessorValueTreeState& params, std::size_t in
         }
 }
 
+
+namespace panelStyle {
+inline const juce::Colour frame {0xff252627}, metal {0xff303132}, well {0xff1a1b1c},
+    line {0xff141516}, light {0xff454647}, text {0xffece9e2},
+    muted {0xffb4afa5}, accent {0xffffb366};
+}
+class ConsoleLook final : public juce::LookAndFeel_V4 {
+public:
+    ConsoleLook() {
+        setColour(juce::PopupMenu::backgroundColourId, panelStyle::well);
+        setColour(juce::PopupMenu::textColourId, panelStyle::text);
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, panelStyle::accent);
+        setColour(juce::PopupMenu::highlightedTextColourId, panelStyle::line);
+    }
+    juce::Font getTextButtonFont(juce::TextButton&, int) override {
+        return juce::Font(juce::FontOptions(13.f, juce::Font::bold));
+    }
+    juce::Font getComboBoxFont(juce::ComboBox&) override {
+        return juce::Font(juce::FontOptions(13.f));
+    }
+    void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&,
+                              bool over, bool down) override {
+        auto r = b.getLocalBounds().toFloat().reduced(.5f);
+        const auto top = over ? panelStyle::light.brighter(.17f) : panelStyle::light;
+        g.setGradientFill(juce::ColourGradient(top, 0.f, r.getY(),
+            down ? panelStyle::line : panelStyle::frame, 0.f, r.getBottom(), false));
+        g.fillRoundedRectangle(r, 2.f);
+        g.setColour(panelStyle::line);
+        g.drawRoundedRectangle(r, 2.f, 1.f);
+        g.setColour((over ? panelStyle::accent : panelStyle::muted).withAlpha(over ? .8f : .22f));
+        g.drawHorizontalLine(1, 3.f, r.getRight() - 2.f);
+    }
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float position, float start, float end, juce::Slider&) override {
+        const float radius = juce::jmin(24.f, static_cast<float>(juce::jmin(width, height)) * .5f - 5.f);
+        if (radius < 4.f) return;
+        const auto centre = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(y),
+            static_cast<float>(width), static_cast<float>(height)).getCentre();
+        const auto cx = centre.x, cy = centre.y;
+        const auto angle = start + position * (end - start);
+        for (int n = 0; n <= 10; ++n) {
+            const float p = static_cast<float>(n) / 10.f;
+            const float a = start + p * (end - start);
+            g.setColour(p <= position ? panelStyle::accent : panelStyle::light.brighter(.35f));
+            const auto inside = centre.getPointOnCircumference(radius + (n % 5 == 0 ? 1.f : 3.f), a);
+            const auto outside = centre.getPointOnCircumference(radius + 5.f, a);
+            g.drawLine({inside, outside}, 1.f);
+        }
+        auto cap = juce::Rectangle<float>(2.f * radius, 2.f * radius).withCentre(centre);
+        g.setColour(panelStyle::line);
+        g.fillEllipse(cap.translated(0.f, 2.f));
+        g.setGradientFill(juce::ColourGradient(panelStyle::light.brighter(.36f), cx, cap.getY(),
+            panelStyle::line, cx, cap.getBottom(), false));
+        g.fillEllipse(cap);
+        g.setColour(panelStyle::line);
+        g.drawEllipse(cap, 1.f);
+        cap = cap.reduced(3.f);
+        g.setGradientFill(juce::ColourGradient(panelStyle::light, cx, cap.getY(),
+            panelStyle::frame, cx, cap.getBottom(), false));
+        g.fillEllipse(cap);
+        g.setColour(panelStyle::accent);
+        g.drawLine({centre.getPointOnCircumference(radius * .44f, angle),
+                    centre.getPointOnCircumference(radius * .81f, angle)}, 2.f);
+    }
+};
+
 class Panel final : public juce::AudioProcessorEditor, private juce::Timer {
 public:
     Panel(juce::AudioProcessor& processor, juce::AudioProcessorValueTreeState& params,
           const std::atomic<float>& phaseIn)
         : AudioProcessorEditor(processor), state(params), phase(phaseIn) {
+        setLookAndFeel(&consoleLook);
         setWantsKeyboardFocus(false);
         setResizable(true, true);
         setResizeLimits(775, 494, 1250, 800);
         for (auto* button : {&saveButton, &openButton}) {
             button->setWantsKeyboardFocus(false);
             button->setMouseClickGrabsKeyboardFocus(false);
-            button->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21323c));
-            button->setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe6f5eb));
+            button->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff303132));
+            button->setColour(juce::TextButton::textColourOffId, juce::Colour(0xffece9e2));
             addAndMakeVisible(*button);
         }
+        saveButton.setTooltip("Save a local Kerbline patch.");
+        openButton.setTooltip("Open a local Kerbline patch.");
         saveButton.onClick = [this] { choosePresetFile(true); };
         openButton.onClick = [this] { choosePresetFile(false); };
         styleCombo(patchMenu);
@@ -94,7 +163,7 @@ public:
         styleCombo(rateMenu);
         for (std::size_t i = 0; i < factory.size(); ++i)
             patchMenu.addItem(factory[i].name, static_cast<int>(i + 1));
-        patchMenu.setTextWhenNothingSelected("Load any preset...");
+        patchMenu.setTextWhenNothingSelected("Factory presets");
         patchMenu.onChange = [this] {
             if (const auto id = patchMenu.getSelectedId(); id > 0) {
                 choosePatch(static_cast<std::size_t>(id - 1));
@@ -114,8 +183,8 @@ public:
             key.setTooltip(factory[i].hint);
             key.setWantsKeyboardFocus(false);
             key.setMouseClickGrabsKeyboardFocus(false);
-            key.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21323c));
-            key.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe6f5eb));
+            key.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff303132));
+            key.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffece9e2));
             key.onClick = [this, i] { choosePatch(i); };
             addAndMakeVisible(key);
         }
@@ -128,17 +197,18 @@ public:
             dial.setWantsKeyboardFocus(false);
             dial.setMouseClickGrabsKeyboardFocus(false);
             dial.setColour(juce::Slider::rotarySliderFillColourId,
-                juce::Colour(i >= 8 ? 0xffffb478 : 0xffb4f67b));
-            dial.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xff304655));
-            dial.setColour(juce::Slider::thumbColourId, juce::Colour(0xffe6f5eb));
-            dial.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffe6f5eb));
-            dial.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xff142128));
+                panelStyle::accent);
+            dial.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xff454647));
+            dial.setColour(juce::Slider::thumbColourId, juce::Colour(0xffece9e2));
+            dial.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffece9e2));
+            dial.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xff1a1b1c));
             dial.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
             addAndMakeVisible(dial);
             auto& label = labels[i];
             label.setText(knobs[i].label, juce::dontSendNotification);
+            label.setFont(juce::Font(juce::FontOptions(13.f, juce::Font::bold)));
             label.setJustificationType(juce::Justification::centred);
-            label.setColour(juce::Label::textColourId, juce::Colour(0xffe6f5eb));
+            label.setColour(juce::Label::textColourId, juce::Colour(0xffece9e2));
             label.setInterceptsMouseClicks(false, false);
             addAndMakeVisible(label);
             bindings[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(state, knobs[i].id, dial);
@@ -146,63 +216,73 @@ public:
         setSize(900, 554);
         startTimerHz(24);
     }
-    ~Panel() override { stopTimer(); }
+    ~Panel() override { stopTimer(); setLookAndFeel(nullptr); }
+
     void resized() override {
-        auto layout = getLocalBounds().reduced(18);
-        layout.removeFromTop(53);
-        auto patches = layout.removeFromTop(32);
-        const auto patchWidth = patches.getWidth() / 4;
-        for (auto& key : keys) key.setBounds(patches.removeFromLeft(patchWidth).reduced(3, 1));
-        patchMenu.setBounds(patches.reduced(3, 1));
-        auto utility = layout.removeFromTop(27).reduced(3, 2);
-        saveButton.setBounds(utility.removeFromRight(83).reduced(2, 0));
-        openButton.setBounds(utility.removeFromRight(83).reduced(2, 0));
-        auto modes = layout.removeFromTop(29);
-        voiceMenu.setBounds(modes.removeFromLeft((getWidth() - 36) / 2).withTrimmedLeft(88).reduced(4, 1));
-        rateMenu.setBounds(modes.withTrimmedLeft(96).reduced(4, 1));
+        auto layout = getLocalBounds().reduced(14);
+        header = layout.removeFromTop(56);
+        auto utility = header.withTrimmedLeft(220).reduced(12, 14);
+        saveButton.setBounds(utility.removeFromRight(58));
+        utility.removeFromRight(5);
+        openButton.setBounds(utility.removeFromRight(58));
+        utility.removeFromRight(8);
+        patchMenu.setBounds(utility.removeFromRight(juce::jmin(215, utility.getWidth())));
         layout.removeFromTop(6);
-        chart = layout.removeFromTop(92);
+        presetStrip = layout.removeFromTop(36);
+        auto keysArea = presetStrip.reduced(10, 5);
+        keysArea.removeFromLeft(78);
+        for (auto& key : keys) key.setBounds(keysArea.removeFromLeft(109).withTrimmedRight(5));
         layout.removeFromTop(8);
-        auto upper = layout.removeFromTop(layout.getHeight() / 2);
-        placeRow(upper, {0, 1, 2, 10, 11, 12, 3});
-        placeRow(layout, {13, 4, 5, 6, 7, 8, 9});
+        status = layout.removeFromBottom(22).reduced(7, 0);
+        layout.removeFromBottom(4);
+        tonePanel = layout.removeFromTop((layout.getHeight() - 8) / 2);
+        layout.removeFromTop(8);
+
+        auto tone = tonePanel.reduced(10);
+        auto toneBar = tone.removeFromTop(25);
+        voiceMenu.setBounds(toneBar.removeFromRight(124));
+        placeDials(tone, std::array<std::size_t, 7>{0, 1, 2, 10, 11, 12, 3});
+
+        motionPanel = layout.removeFromRight(juce::roundToInt(layout.getWidth() * .37f));
+        layout.removeFromRight(8);
+        shapePanel = layout;
+        auto shape = shapePanel.reduced(10);
+        shape.removeFromTop(25);
+        placeDials(shape, std::array<std::size_t, 5>{13, 4, 5, 6, 7});
+
+        auto motion = motionPanel.reduced(10);
+        auto motionBar = motion.removeFromTop(25);
+        rateMenu.setBounds(motionBar.removeFromRight(98));
+        motion.removeFromTop(4);
+        chart = motion.removeFromLeft(juce::roundToInt(motion.getWidth() * .51f)).withTrimmedRight(6);
+        placeDials(motion, std::array<std::size_t, 2>{8, 9});
     }
     void paint(juce::Graphics& g) override {
-        g.fillAll(juce::Colour(0xff111b22));
-        g.setColour(juce::Colour(0xffb4f67b));
-        g.setFont(juce::Font(juce::FontOptions(29.f, juce::Font::bold)));
-        g.drawText("KERBLINE", 21, 13, 210, 36, juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xff9eb8bd));
+        using namespace panelStyle;
+        g.fillAll(frame);
+        g.setColour(line);
+        g.drawRect(getLocalBounds());
+        fillSection(g, header, well);
+        g.setColour(accent);
+        g.fillRect(header.getX() + 11, header.getY() + 12, 3, header.getHeight() - 24);
+        g.setColour(text);
+        g.setFont(juce::Font(juce::FontOptions(26.f, juce::Font::bold)));
+        g.drawText("Kerbline", header.getX() + 23, header.getY() + 3, 183, 33, juce::Justification::centredLeft);
+        g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        g.setColour(muted);
+        g.drawText("MONO BASS SYNTH", header.getX() + 24, header.getY() + 34, 170, 14, juce::Justification::centredLeft);
+        fillSection(g, presetStrip, metal);
+        g.setFont(juce::Font(juce::FontOptions(11.f, juce::Font::bold)));
+        g.setColour(text);
+        g.drawText("QUICK LOAD", presetStrip.reduced(10, 0).removeFromLeft(78), juce::Justification::centredLeft);
+
+        paintSection(g, tonePanel, "01", "Voice");
+        paintSection(g, shapePanel, "02", "Envelope");
+        paintSection(g, motionPanel, "03", "Motion");
+        g.setColour(muted);
         g.setFont(juce::Font(juce::FontOptions(12.f)));
-        g.drawText("GARAGE + JUMP-UP   /   MONO BASS SYNTH", 218, 20, getWidth() - 240, 25, juce::Justification::centredRight);
-        g.drawText(hint, 22, 106, getWidth() - 220, 18, juce::Justification::centredLeft);
-        g.drawText("BASS VOICE", 22, 132, 86, 25, juce::Justification::centredLeft);
-        g.drawText("MOTION RATE", getWidth() / 2 + 4, 132, 94, 25, juce::Justification::centredLeft);
-        auto panel = chart.toFloat();
-        g.setColour(juce::Colour(0xff1a2931));
-        g.fillRoundedRectangle(panel, 9.f);
-        g.setColour(juce::Colour(0xff9eb8bd));
-        g.drawText("MOTION  /  ONE CYCLE  /  UPPER LAYER", chart.reduced(12).removeFromTop(16), juce::Justification::centredLeft);
-        auto plot = panel.reduced(15.f, 10.f).withTrimmedTop(23.f).withTrimmedBottom(11.f);
-        if (plot.isEmpty()) return;
-        const auto depth = static_cast<float>(dials[8].getValue());
-        const auto curve = [&](float x) {
-            return plot.getY() + 5.f + (1.f - (.5f + .5f * std::cos(x * juce::MathConstants<float>::twoPi)))
-                * depth * (plot.getHeight() - 10.f);
-        };
-        juce::Path wave;
-        wave.startNewSubPath(plot.getX(), curve(0));
-        for (int i = 1; i <= 100; ++i) {
-            const auto x = static_cast<float>(i) / 100.f;
-            wave.lineTo(plot.getX() + x * plot.getWidth(), curve(x));
-        }
-        g.setColour(juce::Colour(0xff678d70));
-        g.drawHorizontalLine(chart.getBottom() - 11, plot.getX(), plot.getRight());
-        g.setColour(juce::Colour(0xffffb478));
-        g.strokePath(wave, juce::PathStrokeType(2.2f));
-        const auto position = phase.load(std::memory_order_relaxed);
-        if (position >= 0.f && position <= 1.f)
-            g.fillEllipse(plot.getX() + position * plot.getWidth() - 3.f, curve(position) - 3.f, 6.f, 6.f);
+        g.drawFittedText(hint, status, juce::Justification::centredLeft, 1);
+        drawMotion(g);
     }
 private:
     void choosePatch(std::size_t i) {
@@ -257,27 +337,88 @@ private:
     void styleCombo(juce::ComboBox& box) {
         box.setWantsKeyboardFocus(false);
         box.setMouseClickGrabsKeyboardFocus(false);
-        box.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff21323c));
-        box.setColour(juce::ComboBox::textColourId, juce::Colour(0xffe6f5eb));
-        box.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff526a70));
+        box.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff303132));
+        box.setColour(juce::ComboBox::textColourId, juce::Colour(0xffece9e2));
+        box.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff141516));
         addAndMakeVisible(box);
     }
-    void placeRow(juce::Rectangle<int> row, std::array<std::size_t, 7> indices) {
-        const int width = row.getWidth() / 7;
-        for (const auto i : indices) {
-            auto cell = row.removeFromLeft(width).reduced(7, 2);
-            labels[i].setBounds(cell.removeFromTop(19));
-            dials[i].setBounds(cell.reduced(3, 0));
+
+    template <std::size_t N>
+    void placeDials(juce::Rectangle<int> row, const std::array<std::size_t, N>& indices) {
+        row.removeFromTop(4);
+        for (std::size_t i = 0; i < N; ++i) {
+            auto cell = row.removeFromLeft(row.getWidth() / static_cast<int>(N - i)).reduced(2, 0);
+            const auto bodyHeight = juce::jmin(cell.getHeight(), 108);
+            cell = cell.withSizeKeepingCentre(cell.getWidth(), bodyHeight);
+            auto label = cell.removeFromTop(18);
+            labels[indices[i]].setBounds(label);
+            dials[indices[i]].setBounds(cell);
         }
+    }
+    static void fillSection(juce::Graphics& g, juce::Rectangle<int> r, juce::Colour face) {
+        g.setColour(face);
+        g.fillRect(r);
+        g.setColour(panelStyle::line);
+        g.drawRect(r);
+        g.setColour(panelStyle::light);
+        g.drawHorizontalLine(r.getY() + 1, static_cast<float>(r.getX() + 1), static_cast<float>(r.getRight() - 1));
+    }
+    static void paintSection(juce::Graphics& g, juce::Rectangle<int> r, const char* number, const char* title) {
+        fillSection(g, r, panelStyle::metal);
+        auto bar = r.reduced(10).removeFromTop(25);
+        g.setColour(panelStyle::accent);
+        g.setFont(juce::Font(juce::FontOptions(11.f, juce::Font::bold)));
+        g.drawText(number, bar.removeFromLeft(21), juce::Justification::centredLeft);
+        g.setColour(panelStyle::text);
+        g.setFont(juce::Font(juce::FontOptions(15.f, juce::Font::bold)));
+        g.drawText(title, bar, juce::Justification::centredLeft);
+        g.setColour(panelStyle::light);
+        g.drawHorizontalLine(r.getY() + 36, static_cast<float>(r.getX() + 10), static_cast<float>(r.getRight() - 10));
+    }
+    void drawMotion(juce::Graphics& g) {
+        using namespace panelStyle;
+        fillSection(g, chart, well);
+        auto plot = chart.reduced(9, 8);
+        auto legend = plot.removeFromTop(13);
+        g.setColour(muted);
+        g.setFont(juce::Font(juce::FontOptions(10.f)));
+        g.drawText("Upper layer", legend, juce::Justification::centredLeft);
+        plot.removeFromTop(5);
+        plot.removeFromBottom(3);
+        if (plot.isEmpty()) return;
+        const auto area = plot.toFloat().reduced(1.f);
+        const auto depth = static_cast<float>(dials[8].getValue());
+        const auto y = [&](float x) {
+            return area.getY() + (1.f - (.5f + .5f * std::cos(x * juce::MathConstants<float>::twoPi)))
+                * depth * area.getHeight();
+        };
+        g.setColour(light.withAlpha(.65f));
+        for (int i = 0; i <= 4; ++i) {
+            const auto x = juce::roundToInt(area.getX() + area.getWidth() * i / 4.f);
+            g.drawVerticalLine(x, area.getY(), area.getBottom());
+        }
+        g.drawHorizontalLine(juce::roundToInt(area.getBottom()), area.getX(), area.getRight());
+        juce::Path wave;
+        wave.startNewSubPath(area.getX(), y(0));
+        for (int i = 1; i <= 80; ++i) {
+            const auto x = static_cast<float>(i) / 80.f;
+            wave.lineTo(area.getX() + x * area.getWidth(), y(x));
+        }
+        g.setColour(accent);
+        g.strokePath(wave, juce::PathStrokeType(1.3f));
+        const auto position = phase.load(std::memory_order_relaxed);
+        if (position >= 0.f && position <= 1.f)
+            g.fillEllipse(area.getX() + position * area.getWidth() - 2.f, y(position) - 2.f, 4.f, 4.f);
     }
     void timerCallback() override { repaint(chart.expanded(1)); }
     juce::AudioProcessorValueTreeState& state;
     const std::atomic<float>& phase;
-    juce::Rectangle<int> chart;
-    juce::String hint = "Choose a starting sound, or shape the patch by hand.";
+    ConsoleLook consoleLook;
+    juce::Rectangle<int> header, presetStrip, tonePanel, shapePanel, motionPanel, chart, status;
+    juce::String hint = "Pick a preset to start, then shape it with Voice, Envelope and Motion.";
     std::array<juce::TextButton, 3> keys;
     juce::ComboBox patchMenu, voiceMenu, rateMenu;
-    juce::TextButton saveButton{"Save patch"}, openButton{"Open patch"};
+    juce::TextButton saveButton{"Save"}, openButton{"Open"};
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> voiceBinding, rateBinding;
     std::array<juce::Slider, knobs.size()> dials;
