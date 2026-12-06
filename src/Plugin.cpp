@@ -11,7 +11,10 @@ public:
         length(state.getRawParameterValue("length")), slide(state.getRawParameterValue("slide")),
         level(state.getRawParameterValue("level")), motion(state.getRawParameterValue("motion")),
         body(state.getRawParameterValue("body")), pluck(state.getRawParameterValue("pluck")),
-        decay(state.getRawParameterValue("decay")), sweep(state.getRawParameterValue("sweep")) {}
+        decay(state.getRawParameterValue("decay")), sweep(state.getRawParameterValue("sweep")), edge(state.getRawParameterValue("edge")),
+        width(state.getRawParameterValue("width")), grit(state.getRawParameterValue("grit")),
+        rise(state.getRawParameterValue("rise")), model(state.getRawParameterValue("model")),
+        rate(state.getRawParameterValue("rate")) {}
     const juce::String getName() const override { return "Kerbline"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
@@ -40,21 +43,23 @@ public:
                 if (auto bpm = pos->getBpm()) tempo = *bpm;
         engine.setTempo(tempo);
         engine.setControls({bite->load(), sub->load(), length->load(), slide->load(), level->load(), motion->load(),
-                            body->load(), pluck->load(), decay->load(), sweep->load()});
+                            body->load(), pluck->load(), decay->load(), sweep->load(), edge->load(), width->load(), grit->load(), rise->load(),
+                            static_cast<int>(model->load()), static_cast<int>(rate->load())});
         int last = 0;
         const auto render = [&](int first, int end) {
             auto* const* dest = out.getArrayOfWritePointers();
             for (int sample = first; sample < end; ++sample) {
                 const auto value = engine.next();
                 for (int channel = 0; channel < out.getNumChannels(); ++channel)
-                    dest[channel][sample] = value;
+                    dest[channel][sample] = out.getNumChannels() == 1 ? .5f * (value + engine.right())
+                                                                   : (channel == 0 ? value : engine.right());
             }
         };
         for (const auto metadata : midi) {
             if (metadata.numBytes != 3) continue;
             // Parse channel MIDI in place; do not allocate a temporary message.
             const auto type = metadata.data[0] & 0xf0;
-            if (type != 0x80 && type != 0x90 && type != 0xb0) continue;
+            if (type != 0x80 && type != 0x90 && type != 0xb0 && type != 0xe0) continue;
             const auto channel = (metadata.data[0] & 15) + 1;
             const auto pos = juce::jlimit(last, out.getNumSamples(), metadata.samplePosition);
             render(last, pos);
@@ -62,7 +67,9 @@ public:
             if (type == 0x90 && metadata.data[2] != 0)
                 engine.noteOn(channel, metadata.data[1], metadata.data[2] / 127.f);
             else if (type == 0x80 || type == 0x90) engine.noteOff(channel, metadata.data[1]);
-            else if (metadata.data[1] == 120) engine.reset();
+            else if (type == 0xe0) engine.pitchWheel(channel, metadata.data[1] | (metadata.data[2] << 7));
+            else if (metadata.data[1] == 64) engine.sustain(channel, metadata.data[2] >= 64);
+            else if (metadata.data[1] == 120) engine.allSoundOff(channel);
             else if (metadata.data[1] == 123) engine.allNotesOff(channel);
         }
         render(last, out.getNumSamples());
@@ -76,15 +83,17 @@ public:
         if (auto xml = getXmlFromBinary(data, size); xml && xml->hasTagName(state.state.getType())) {
             auto incoming = juce::ValueTree::fromXml(*xml);
             if (!incoming.isValid()) return;
-            for (const auto& spec : kerbline::knobs) {
-                if (incoming.getChildWithProperty("id", spec.id).isValid()) continue;
-                if (auto* param = state.getParameter(spec.id)) {
+            const auto restoreDefault = [&](const char* id) {
+                if (incoming.getChildWithProperty("id", id).isValid()) return;
+                if (auto* param = state.getParameter(id)) {
                     juce::ValueTree fallback("PARAM");
-                    fallback.setProperty("id", spec.id, nullptr);
+                    fallback.setProperty("id", id, nullptr);
                     fallback.setProperty("value", param->convertFrom0to1(param->getDefaultValue()), nullptr);
                     incoming.appendChild(fallback, nullptr);
                 }
-            }
+            };
+            for (const auto& spec : kerbline::knobs) restoreDefault(spec.id);
+            restoreDefault("model"); restoreDefault("rate");
             state.replaceState(incoming);
         }
     }
@@ -105,11 +114,20 @@ private:
         add("pluck", "Pluck", 0, 1, .01f, 0.f, "");
         add("decay", "Decay", 30, 550, 1, 150.f, "ms");
         add("sweep", "Sweep", 0, 1, .01f, 0.f, "");
+        add("edge", "Edge", 0, 1, .01f, .45f, "");
+        add("width", "Width", 0, 1, .01f, 0.f, "");
+        add("grit", "Grit", 0, 1, .01f, 0.f, "");
+        add("rise", "Attack", 1, 70, 1, 4.f, "ms");
+        result.add(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID{"model", 1}, "Bass Voice", juce::StringArray{"Classic", "Reese", "Vowel", "Ripper"}, 0));
+        result.add(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID{"rate", 1}, "Motion Rate", juce::StringArray{"1/4", "1/8", "1/16", "1/8 triplet"}, 1));
         return result;
     }
     kerbline::Engine engine;
     juce::AudioProcessorValueTreeState state;
     std::atomic<float> *bite, *sub, *length, *slide, *level, *motion, *body, *pluck, *decay, *sweep;
+    std::atomic<float> *edge, *width, *grit, *rise, *model, *rate;
     std::atomic<float> phaseForUi{-1.f};
 };
 }

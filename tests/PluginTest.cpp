@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
     check(audio.getMagnitude(64, 192) == 0, "MIDI all sound off did not stop");
     auto* param = p->getParameters()[0];
     param->setValueNotifyingHost(.87f);
-    check(p->getParameters().size() == 10, "missing Motion parameter");
+    check(p->getParameters().size() == 16, "missing Motion parameter");
     check(p->getParameters()[5]->getValue() == 0, "Motion default must be zero");
     p->getParameters()[5]->setValueNotifyingHost(.79f);
     juce::MemoryBlock saved;
@@ -75,6 +75,33 @@ int main(int argc, char** argv) {
     check(p->getParameters()[5]->getValue() > .75 && p->getParameters()[9]->getValue() > .85, "Rolling Bass did not load");
     press("Garage Pluck");
     check(p->getParameters()[7]->getValue() > .75, "Garage Pluck did not load");
+    auto* factory = static_cast<juce::ComboBox*>(nullptr);
+    for (auto* child : ui->getChildren()) {
+        if (auto* combo = dynamic_cast<juce::ComboBox*>(child); combo && combo->getTitle() == "Factory presets")
+            factory = combo;
+    }
+    check(factory && factory->getNumItems() == 10, "extended factory browser missing");
+    factory->setSelectedId(7, juce::sendNotificationSync); // Steel Ripper
+    check(p->getParameters()[14]->getValue() == 1.f, "factory Ripper voice not selected");
+    check(p->getParameters()[11]->getValue() > .4f, "factory Ripper width not loaded");
+    p->getStateInformation(saved);
+    reloaded->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    check(reloaded->getParameters()[14]->getValue() == 1.f && reloaded->getParameters()[11]->getValue() > .4f,
+          "expanded sound controls did not restore");
+    juce::AudioBuffer<float> stereo(2, 1024);
+    p->prepareToPlay(48000, 1024);
+    midi.addEvent(juce::MidiMessage::noteOn(1, 42, .9f), 0);
+    p->processBlock(stereo, midi);
+    midi.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+    midi.addEvent(juce::MidiMessage::noteOff(1, 42), 5);
+    p->processBlock(stereo, midi);
+    for (int i = 0; i < 15; ++i) p->processBlock(stereo, midi);
+    check(stereo.getMagnitude(0, 1024) > .01f, "wrapper sustain did not hold the note");
+    midi.addEvent(juce::MidiMessage::controllerEvent(1, 64, 0), 0);
+    p->processBlock(stereo, midi);
+    for (int i = 0; i < 44; ++i) p->processBlock(stereo, midi);
+    check(stereo.getMagnitude(0, 1024) == 0.f, "wrapper pedal-up stuck a note");
+    press("Garage Pluck");
     const auto firstPaint = ui->createComponentSnapshot(ui->getLocalBounds());
     check(firstPaint.isValid() && firstPaint.getWidth() == ui->getWidth(), "editor snapshot failed");
     if (argc == 2) {
@@ -83,8 +110,8 @@ int main(int argc, char** argv) {
         check(png.openedOk() && png.setPosition(0), "could not open preview PNG");
         check(png.truncate().wasOk() && juce::PNGImageFormat().writeImageToStream(firstPaint, png), "could not write preview PNG");
     }
-    ui->setSize(680, 444);
+    ui->setSize(775, 494);
     const auto minPaint = ui->createComponentSnapshot(ui->getLocalBounds());
-    check(minPaint.isValid() && minPaint.getWidth() == 680, "small editor did not paint");
+    check(minPaint.isValid() && minPaint.getWidth() == 775, "small editor did not paint");
     std::cout << "Plugin OK: sample-offset MIDI, clean stop, dual mono, state restore\n";
 }

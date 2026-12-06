@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <vector>
 
 static void check(bool ok, const char* label) {
     if (!ok) { std::cerr << label << '\n'; std::exit(1); }
@@ -164,7 +165,106 @@ static void checkPluckAndSweep() {
     check(std::hypot(cosines[0], sines[0]) < .01, "Filter sweep alters sub fundamental");
     check(std::hypot(cosines[1], sines[1]) > 5, "Sweep does not include the octave harmonic");
 }
+static void checkNewVoices() {
+    std::array<std::vector<float>, 4> rendered;
+    for (int mode = 0; mode < 4; ++mode) {
+        kerbline::Engine e;
+        kerbline::Controls c;
+        c.model = mode; c.bite = .95f; c.edge = .66f; c.width = .8f; c.grit = .68f;
+        e.prepare(48000); e.setControls(c); e.setTempo(174);
+        e.noteOn(1, 45, 1);
+        sample(e, 12000);
+        double signal = 0, side = 0, subSideRe = 0, subSideIm = 0;
+        for (int i = 0; i < 48000; ++i) {
+            const auto l = e.next(), r = e.right();
+            check(std::isfinite(l) && std::isfinite(r), "new voice produced non-finite output");
+            const auto mid = .5f * (l+r), diff = .5f * (l-r);
+            rendered[mode].push_back(mid);
+            signal += mid * mid; side += diff * diff;
+            const auto a = 6.283185307179586 * 110. * i / 48000.;
+            subSideRe += diff * std::cos(a); subSideIm += diff * std::sin(a);
+        }
+        check(signal > 50., "voice output is too weak");
+        if (mode) {
+            check(side > .05, "alternate voice width does not produce stereo upper content");
+            check(std::hypot(subSideRe, subSideIm) < 3., "stereo width leaks into the root note");
+        } else check(side == 0., "Classic must remain mono");
+        // Remove the intentional common sub before comparing the upper engines.
+        double rootRe = 0., rootIm = 0.;
+        for (std::size_t i = 0; i < rendered[mode].size(); ++i) {
+            const auto a = 6.283185307179586 * 110. * i / 48000.;
+            rootRe += rendered[mode][i] * std::cos(a);
+            rootIm += rendered[mode][i] * std::sin(a);
+        }
+        for (std::size_t i = 0; i < rendered[mode].size(); ++i) {
+            const auto a = 6.283185307179586 * 110. * i / 48000.;
+            rendered[mode][i] -= static_cast<float>((rootRe * std::cos(a) + rootIm * std::sin(a)) / 24000.);
+        }
+        for (int j = 0; j < mode; ++j) {
+            double aa = 0, bb = 0, dot = 0;
+            for (std::size_t i = 0; i < rendered[mode].size(); ++i) {
+                const auto a = rendered[mode][i], b = rendered[j][i];
+                aa += a*a; bb += b*b; dot += a*b;
+            }
+            check(aa > .3 && bb > .3 && std::abs(dot) / std::sqrt(aa*bb) < .97, "two voice engines render essentially the same sound");
+        }
+        c.width = 0;
+        e.setControls(c);
+        sample(e, 48000);
+        const auto monoLeft = e.next();
+        check(std::abs(monoLeft - e.right()) < 1e-6, "zero width did not collapse stereo");
+    }
+
+    for (int rate : {44100, 48000, 96000}) {
+        for (int model = 1; model < 4; ++model) {
+            kerbline::Engine e;
+            e.prepare(rate);
+            kerbline::Controls c{1, .4f, 100, 0, 1, 1, 1, .5f, 90, 1, 1, 1, 1, 1, model, 2};
+            e.setControls(c);
+            e.noteOn(1, 24, 1);
+            for (int note : {24, 29, 36, 45, 57, 72, 96, 108, 120, 127}) {
+                e.noteOn(1, note, 1);
+                for (int i = 0; i < rate / 30; ++i) {
+                    const auto left = e.next(), right = e.right();
+                    check(std::isfinite(left) && std::isfinite(right)
+                        && std::abs(left) <= 1.f && std::abs(right) <= 1.f, "alternate voice clipped under stress");
+                }
+                e.noteOff(1, note);
+            }
+            e.allSoundOff(1);
+            check(e.next() == 0 && e.right() == 0, "stereo silence after panic");
+        }
+    }
+}
+static void checkMidiExpression() {
+    kerbline::Engine e;
+    e.prepare(48000);
+    e.setControls({0, 1, 75, 0, .75f, 0, 0});
+    e.noteOn(1, 45, 1);
+    sample(e, 6000);
+    check(std::abs(rises(e, 24000) - 55) <= 1, "MIDI center bend wrong pitch");
+    e.pitchWheel(1, 16383);
+    sample(e, 9000);
+    check(std::abs(rises(e, 24000) - 62) <= 1, "pitch wheel does not reach plus two semitones");
+    e.sustain(1, true);
+    e.noteOff(1, 45);
+    check(sample(e, 24000) > .005, "pedal did not hold the note");
+    e.sustain(1, false);
+    sample(e, 30000);
+    check(sample(e, 500) == 0 && e.right() == 0, "note stuck after pedal was lifted");
+    e.noteOn(1, 45, 1);
+    e.sustain(1, true);
+    e.noteOn(2, 48, 1);
+    e.noteOff(1, 45);
+    e.allSoundOff(2);
+    check(sample(e, 15000) > .003, "channel two panic killed held channel one note");
+    e.sustain(1, false);
+    sample(e, 30000);
+    check(sample(e, 500) == 0, "channel one remained stuck");
+}
 int main() {
+    checkNewVoices();
+    checkMidiExpression();
     checkPluckAndSweep();
     checkMotion();
     const auto dark = spectrum(0);

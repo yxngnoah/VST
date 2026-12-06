@@ -3,11 +3,14 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include "ColorVoice.h"
 
 namespace kerbline {
 struct Controls {
     float bite = .48f, sub = .68f, length = 180.f, slide = 55.f, level = .72f, motion = 0.f;
     float body = 1.f, pluck = 0.f, decay = 150.f, sweep = 0.f;
+    float edge = .45f, width = 0.f, grit = 0.f, rise = 4.f;
+    int model = 0, rate = 1;
 };
 
 class Engine {
@@ -22,36 +25,60 @@ public:
     void reset() noexcept {
         count = 0; envelope = 0; accent = 0; target = pitch = 45;
         phase = 0; pulsePhase = 0; velocity = 0; desiredVelocity = 0; pluckTarget = 0; pluckShape = 0;
+        color.reset(); pedal.fill(false); bend.fill(0.); bent = 0.; lastRight = 0.f;
     }
     void setTempo(double bpm) noexcept {
         tempo = std::isfinite(bpm) && bpm > 0. ? std::clamp(bpm, 1., 480.) : 120.;
     }
     void setControls(Controls c) noexcept {
         settings = c;
-        if (!configured) { current = c; configured = true; }
+        if (!configured) {
+            current = c;
+            for (std::size_t i = 0; i < weights.size(); ++i)
+                weights[i] = (c.model == static_cast<int>(i + 1)) ? 1. : 0.;
+            configured = true;
+        }
     }
     void noteOn(int channel, int note, float vel) noexcept {
         if (vel <= 0) { noteOff(channel, note); return; }
         if (note < 0 || note > 127 || channel < 1 || channel > 16) return;
         const bool legato = count > 0;
         remove(channel, note);
-        held[count++] = {channel, note, std::clamp(vel, 0.f, 1.f)};
+        held[count++] = {channel, note, std::clamp(vel, 0.f, 1.f), true};
         target = note;
         desiredVelocity = .25 + .75 * held[count - 1].velocity;
         if (!legato) {
             pitch = target; accent = 1; pluckTarget = 1;
-            if (envelope < 1e-5) { phase = 0; pulsePhase = 0; }
+            if (envelope < 1e-5) { phase = 0; pulsePhase = 0; color.reset(); }
         }
     }
     void noteOff(int channel, int note) noexcept {
-        if (!remove(channel, note)) return;
-        retarget();
+        if (channel < 1 || channel > 16) return;
+        if (pedal[static_cast<std::size_t>(channel - 1)]) {
+            for (std::size_t i = 0; i < count; ++i)
+                if (held[i].channel == channel && held[i].note == note) { held[i].pressed = false; break; }
+            return;
+        }
+        if (remove(channel, note)) retarget();
     }
-    void allNotesOff(int channel) noexcept {
-        for (std::size_t i = count; i > 0; --i)
-            if (held[i - 1].channel == channel) remove(channel, held[i - 1].note);
-        retarget();
+    void sustain(int channel, bool down) noexcept {
+        if (channel < 1 || channel > 16) return;
+        pedal[static_cast<std::size_t>(channel - 1)] = down;
+        if (!down) discard(channel, true);
     }
+    void pitchWheel(int channel, int value) noexcept {
+        if (channel < 1 || channel > 16) return;
+        bend[static_cast<std::size_t>(channel - 1)] =
+            2. * static_cast<double>(std::clamp(value, 0, 16383) - 8192) / 8192.;
+    }
+    void allNotesOff(int channel) noexcept { discard(channel, false); }
+    void allSoundOff(int channel) noexcept {
+        if (channel < 1 || channel > 16) return;
+        pedal[static_cast<std::size_t>(channel - 1)] = false;
+        discard(channel, false);
+        if (count == 0) { envelope = 0; lastRight = 0; velocity = 0; }
+    }
+    float right() const noexcept { return lastRight; }
     float visualPhase() const noexcept { return envelope > 1e-5 ? static_cast<float>(pulsePhase) : -1.f; }
     float next() noexcept {
         approach(current.bite, settings.bite);
@@ -64,20 +91,34 @@ public:
         approach(current.pluck, settings.pluck);
         approach(current.decay, settings.decay);
         approach(current.sweep, settings.sweep);
+        approach(current.edge, settings.edge);
+        approach(current.width, settings.width);
+        approach(current.grit, settings.grit);
+        approach(current.rise, settings.rise);
+        double modelMix = 0;
+        for (std::size_t i = 0; i < weights.size(); ++i) {
+            const auto goal = (settings.model == static_cast<int>(i + 1)) ? 1. : 0.;
+            weights[i] += smooth * (goal - weights[i]);
+            if (weights[i] < 1e-9) weights[i] = 0.;
+            modelMix += weights[i];
+        }
         const bool gate = count != 0;
         const auto base = 1. - envelope;
-        if (gate) envelope += attack * base;
+        if (gate) envelope += (current.rise == 4.f ? attack : coef(.001 * current.rise)) * base;
         else envelope *= 1. - coef(.001 * current.length / 6.);
-        if (envelope < 1e-6) { envelope = 0; if (!gate) return 0; }
+        if (envelope < 1e-6) { envelope = 0; if (!gate) { lastRight = 0.f; return 0.f; } }
         velocity += smooth * (desiredVelocity - velocity);
         pitch += (current.slide < .01f ? 1. : coef(.001 * current.slide)) * (target - pitch);
-        const auto hz = std::min(.43 * fs, 440. * std::exp2((pitch - 69.) / 12.));
+        if (gate) bent += smooth * (bend[static_cast<std::size_t>(held[count - 1].channel - 1)] - bent);
+        const auto hz = std::min(.43 * fs, 440. * std::exp2((pitch + bent - 69.) / 12.));
+        const auto carrierPhase = phase;
         const auto rad = phase * 6.283185307179586;
         phase += hz / fs;
         phase -= std::floor(phase);
         accent *= 1. - coef(.041);
         const auto pulse = .5 + .5 * std::cos(pulsePhase * 6.283185307179586);
-        pulsePhase += tempo / (30. * fs);
+        static constexpr double pulseDivisor[]{60., 30., 15., 20.};
+        pulsePhase += tempo / (pulseDivisor[std::clamp(settings.rate, 0, 3)] * fs);
         pulsePhase -= std::floor(pulsePhase);
         // Scale only Bite harmonics. Start bright; leave sub and lower body intact.
         const auto depth = static_cast<double>(current.motion);
@@ -110,10 +151,48 @@ public:
         // Fundamental stays centered and is not sent through brightness shaping.
         const auto c = static_cast<double>(current.sub);
         const auto signal = (.48 - .22 * c) * body + .56 * c * std::sin(rad);
-        return static_cast<float>(signal * envelope * velocity * current.level * (1. - .83 * envelopeClosure));
+        if (modelMix == 0.) {
+            lastRight = static_cast<float>(signal * envelope * velocity * current.level * (1. - .83 * envelopeClosure));
+            return lastRight;
+        }
+        // The alternate engines generate only upper partials. The same centered
+        // fundamental stays outside the width, drive voicing, and Motion paths.
+        const auto foundation = (.48 - .22 * c) * .35 * std::sin(rad) + .56 * c * std::sin(rad);
+        const auto morph = std::clamp(static_cast<double>(current.edge) + depth * .57 * (pulse - .5)
+                                       + .26 * pluck * pluckShape, 0., 1.);
+        const auto grit = static_cast<double>(current.grit);
+        const auto openness = std::max(330., cutoff);
+        UpperFrame upper{};
+        const auto add = [&](std::size_t index, UpperFrame frame) {
+            upper.mid += weights[index] * frame.mid;
+            upper.side += weights[index] * frame.side;
+        };
+        if (weights[0] > 0) add(0, color.reese(hz, fs, morph, current.edge, grit, openness));
+        if (weights[1] > 0) add(1, color.resonant(false, carrierPhase, hz, fs, morph, grit, openness));
+        if (weights[2] > 0) add(2, color.resonant(true, carrierPhase, hz, fs, morph, grit, openness));
+        color.advance(hz / fs, static_cast<double>(current.edge));
+        const auto tone = (.55 + .45 * bite) * (.98 - .48 * c);
+        const auto mid = signal * (1. - modelMix) + foundation * modelMix + tone * upper.mid;
+        const auto side = tone * current.width * upper.side;
+        const auto level = envelope * velocity * current.level * (1. - .83 * envelopeClosure);
+        lastRight = static_cast<float>((mid - side) * level);
+        return static_cast<float>((mid + side) * level);
     }
 private:
-    struct Note { int channel, note; float velocity; };
+    struct Note { int channel, note; float velocity; bool pressed; };
+    std::array<bool, 16> pedal{};
+    std::array<double, 16> bend{};
+    std::array<double, 3> weights{};
+    double bent = 0;
+    float lastRight = 0.f;
+    ColorVoice color;
+    void discard(int channel, bool releasedOnly) noexcept {
+        std::size_t kept = 0;
+        for (std::size_t i = 0; i < count; ++i)
+            if (held[i].channel != channel || (releasedOnly && held[i].pressed)) held[kept++] = held[i];
+        count = kept;
+        retarget();
+    }
     std::array<Note, 16u * 128u> held{};
     std::size_t count = 0;
     bool configured = false;
